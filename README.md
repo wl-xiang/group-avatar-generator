@@ -1,1 +1,173 @@
-# group-avatar-generator
+# 环刻 · 群头像打底工坊
+
+基于 [`generate_demo.py`](./generate_demo.py) 的群头像圆形打底 Web 项目：**Python Flask + 纯 HTML / CSS / JavaScript**，没有前端框架、没有 CDN、没有构建步骤，离线也能跑。
+
+`Python 3.10+` · `Flask 3.x` · `原生 HTML / CSS / JS` · `零前端构建`
+
+## 能做什么
+
+- **五个图层独立调色**：画布背景、圆底、粗环、细衬线、中心圆底，每个图层都能单独取色；圆外区域可切换为透明底（RGBA PNG）。
+- **完整的调色盘**：自定义 SV 明度/饱和度平面 + 色相滑条 + HEX 输入 + RGB 读数，支持屏幕取色器（EyeDropper）、复制色值、12 色快捷色板。
+- **10 组风格预设 + 随机灵感**：完整保留原脚本的 10 套配色（墨藏青、藏蓝、深藏青、墨黑、活力橙、雅致紫、高饱和蓝及三套反转色），另可一键生成一组协调配色。
+- **两种模糊效果**：
+  - **圆内柔焦（0–28 px）**：写入导出图，只柔化外圆内部，外轮廓与圆外区域保持清晰；
+  - **界面毛玻璃（0–32 px）**：实时改变面板的 `backdrop-filter: blur(...)` 与通透度，仅影响界面观感，不写入导出图。
+- **实时预览**：Canvas 按同一套几何与配色即时重绘，调色台、背景环境光、强调色和预览头像同步更新。
+- **服务端无损导出**：选择 512 / 1024 / 2048 / 4096，Flask 按解析覆盖率算法逐像素重新渲染 PNG，不是截图；文件名自动带上配色名与尺寸。
+- **细节**：本机自动保存、自定义重置、响应式布局（桌面三栏 / 中等屏幕双栏 / 手机单栏 + 底部抽屉调色盘）、键盘可操作、`prefers-reduced-motion` 适配。
+
+## 快速开始
+
+需要 Python 3.10 及以上（开发与验证环境：Python 3.13 / Windows 11 AMD64）。
+
+**Windows PowerShell**
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe app.py
+```
+
+**Linux / macOS**
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python app.py
+```
+
+打开 <http://127.0.0.1:5000> 即可使用。
+
+可选环境变量：
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `HOST` | `127.0.0.1` | 监听地址（局域网访问可设为 `0.0.0.0`） |
+| `PORT` | `5000` | 监听端口 |
+| `FLASK_DEBUG` | `0` | 设为 `1` 开启调试模式 |
+
+也可以使用 Flask CLI：`flask --app app run --debug`。
+
+## 使用说明
+
+1. 在左侧「组件调色」点击任意图层，打开调色盘：
+   - 拖动明度/饱和度平面或色相条；
+   - 直接输入 6 位 HEX 并回车；
+   - 点快捷色板，或使用屏幕取色器 / 复制色值。
+2. 需要透明四角时，打开「透明画布」开关，或在画布背景的调色盘里切到「透明」。
+3. 拖动「圆内柔焦」实时改变导出图的柔化程度；拖动「界面毛玻璃」改变面板磨砂强度。
+4. 在右侧选择风格预设、随机配色与导出尺寸，点击「导出 PNG」或按 `Ctrl / ⌘ + Enter` 下载。
+
+## 模糊效果说明
+
+| 控件 | 范围 | 作用范围 | 是否写入导出图 |
+| --- | --- | --- | --- |
+| 圆内柔焦 | 0–28 px（1024 基准画布，按输出尺寸等比缩放） | 外圆内部的五个图层 | ✅ 是，Flask 导出时用 Pillow 高斯模糊重新计算 |
+| 界面毛玻璃 | 0–18–32 px | 三块面板的 `backdrop-filter` 与背景透明度 | ❌ 否，仅界面效果 |
+
+「圆内柔焦」先在整张圆底图上合成中心、粗环、细线，再整体模糊并按 `R = 504` 的外圆轮廓裁切，所以外轮廓不会发虚、透明边不会出现黑边。
+
+## API
+
+### `GET /api/health`
+
+```json
+{ "status": "ok", "service": "huan-ke-avatar-studio" }
+```
+
+### `POST /api/render`
+
+请求头 `Content-Type: application/json`，返回 `image/png`（附件下载）。未传的字段回落为默认「墨藏青」。
+
+```json
+{
+  "background": "#000000",
+  "base": "#05132E",
+  "ring": "#FFFFFF",
+  "line": "#F0C84A",
+  "center": "#05132E",
+  "transparent": false,
+  "blur": 0,
+  "size": 1024
+}
+```
+
+| 字段 | 类型 | 取值 | 说明 |
+| --- | --- | --- | --- |
+| `background` | string | `#RRGGBB` | 圆外背景色，`transparent=true` 时不参与合成 |
+| `base` | string | `#RRGGBB` | 圆底（含外沿细边与环间窄带） |
+| `ring` | string | `#RRGGBB` | 粗环（R 478–500） |
+| `line` | string | `#RRGGBB` | 细衬线（R 462–466） |
+| `center` | string | `#RRGGBB` | 中心圆底（r < 462） |
+| `transparent` | boolean | `true` / `false` | 是否导出透明四角 |
+| `blur` | number | `0`–`32` | 圆内柔焦半径（1024 基准 px，随尺寸缩放） |
+| `size` | integer | `256`–`4096` | 输出边长；界面提供 512 / 1024 / 2048 / 4096 |
+
+错误时返回对应状态码与 JSON：
+
+```json
+{ "error": "base 不是有效的十六进制颜色（示例：#05132E）" }
+```
+
+- `400` 配置或 JSON 非法；`404` 接口不存在；`405` 方法不允许；`413` 请求体超过 64 KB；`500` 服务端异常。
+- 未知字段会被拒绝，避免拼写错误被静默忽略。
+- PowerShell 调用示例：
+
+```powershell
+$body = @{ base = '#05132E'; ring = '#FFFFFF'; line = '#22D3EE'; center = '#05132E'; size = 1024 } | ConvertTo-Json
+Invoke-WebRequest -Uri 'http://127.0.0.1:5000/api/render' -Method Post -ContentType 'application/json' -Body $body -OutFile 'avatar.png'
+```
+
+## 与 `generate_demo.py` 的关系
+
+- 原脚本 `generate_demo.py` **保持原样**，仍可独立运行，作为算法基准。
+- 新核心 [`avatar_core.py`](./avatar_core.py) 沿用同一套几何常量（`SIZE=1024`、`R_EDGE=504`、粗环 `478–500`、细线 `462–466`）与解析覆盖率合成方式，并把「中心圆底」拆成独立图层。
+- 当五层取默认值且 `blur=0` 时，新核心与原脚本**逐像素完全一致**（`tests/test_avatar_core.py` 对全部 10 套预设的实心/透明模式做了 `np.array_equal` 对比，并单独校验 1024 默认稿）。
+- 前端 Canvas 只是实时预览；最终 PNG 由 Flask 服务端用 NumPy 解析覆盖率重新计算。默认配置下 Canvas 预览与服务端 PNG 的最大通道误差为 1/255。
+
+## 项目结构
+
+```text
+.
+├── app.py                    # Flask 入口、页面与 /api/render
+├── avatar_core.py            # 渲染核心：预设、校验、解析覆盖率、柔焦、PNG 编码
+├── generate_demo.py          # 原始参考脚本（未改动）
+├── templates/
+│   └── index.html            # 单页工作台、内联 SVG 图标、调色盘浮层
+├── static/
+│   ├── css/style.css         # 全部样式：玻璃面板、动态环境光、响应式、暗色工作室
+│   ├── js/color.js           # 颜色转换、对比度、强调色与氛围色
+│   ├── js/avatar.js          # Canvas 同构预览（含柔焦）
+│   ├── js/app.js             # 状态、调色盘、预设、随机配色、导出、Toast
+│   └── favicon.svg
+├── tests/
+│   ├── test_avatar_core.py   # 像素一致性、五层取色、透明通道、柔焦、配置校验
+│   └── test_app.py           # 页面、健康检查、PNG 导出、错误与限制
+├── requirements.txt
+├── requirements-dev.txt
+└── pytest.ini
+```
+
+## 测试与自检
+
+```powershell
+# 安装测试依赖
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+
+# 运行全部测试
+.\.venv\Scripts\python.exe -m pytest
+
+# 编译自检（当前平台，不做交叉编译）
+.\.venv\Scripts\python.exe -m compileall -q app.py avatar_core.py generate_demo.py tests
+```
+
+当前测试覆盖 60 项：10 套预设 × 实心/透明逐像素对比、1024 默认稿一致性、五层独立取色、透明通道、柔焦对称与轮廓保持、配置校验、Flask 导出与错误处理。
+
+## 设计备注
+
+- 页面无外部字体或脚本请求，图标使用内联 SVG sprite，适合内网/离线环境。
+- 预设与图层元数据由后端 `client_config()` 通过 `<script type="application/json">` 注入，前后端只维护一份。
+- 本地状态保存在 `localStorage` 的 `ring-atelier:state:v1` 键中；「重置」会恢复墨藏青、0 px 柔焦、18 px 毛玻璃与 1024 输出。
+- 在暂不支持 Canvas 2D `ctx.filter` 的旧浏览器里，预览可能不显示柔焦，但导出 PNG 仍由服务端正确生成。
+- 界面仅使用本地系统字体栈；如需固定品牌字体，可在 `static/css/style.css` 的 `--font-serif` / `--font-sans` 中替换。

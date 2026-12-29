@@ -1,0 +1,985 @@
+import {
+  clamp,
+  normalizeHex,
+  hexToRgb,
+  hslToHex,
+  rgbStringToHsv,
+  hsvToHex,
+  rotateHue,
+  channelSpread,
+  toUiAccent,
+  ambientTone,
+} from './color.js';
+import { drawAvatar } from './avatar.js';
+
+/* --------------------------------------------------------------------------
+   启动配置：由 Flask 模板注入，前后端共用同一份预设与几何
+   -------------------------------------------------------------------------- */
+const APP = JSON.parse(document.getElementById('app-config').textContent);
+const { presets, default: defaults, layers: LAYER_META, geometry, limits } = APP;
+const EXPORT_SIZES = limits.sizeOptions;
+const STORAGE_KEY = 'ring-atelier:state:v1';
+const QUICK_SWATCHES = [
+  '#FFFFFF', '#0B0D12', '#F0C84A', '#EE6C16', '#703AB8', '#0B63F6',
+  '#05132E', '#0F2E63', '#10B981', '#EF4444', '#EC4899', '#94A3B8',
+];
+const LAYER_KEYS = LAYER_META.map((layer) => layer.key);
+const LAYER_BY_KEY = Object.fromEntries(LAYER_META.map((layer) => [layer.key, layer]));
+
+const $ = (id) => document.getElementById(id);
+
+const el = {
+  brandMark: $('brandMark'),
+  avatarCanvas: $('avatarCanvas'),
+  previewFrame: $('previewFrame'),
+  layerList: $('layerList'),
+  transparentToggle: $('transparentToggle'),
+  avatarBlurRange: $('avatarBlurRange'),
+  avatarBlurValue: $('avatarBlurValue'),
+  glassBlurRange: $('glassBlurRange'),
+  glassBlurValue: $('glassBlurValue'),
+  presetGrid: $('presetGrid'),
+  shuffleBtn: $('shuffleBtn'),
+  presetLabel: $('presetLabel'),
+  stageSpecLabel: $('stageSpecLabel'),
+  tokenStrip: $('tokenStrip'),
+  sizeOptions: $('sizeOptions'),
+  sizeNote: $('sizeNote'),
+  formatLabel: $('formatLabel'),
+  resetBtn: $('resetBtn'),
+  exportBtns: Array.from(document.querySelectorAll('.js-export')),
+  exportLabels: Array.from(document.querySelectorAll('.js-export-label')),
+  saveState: $('saveState'),
+  saveStateText: $('saveStateText'),
+  picker: $('colorPicker'),
+  pickerTitle: $('pickerTitle'),
+  pickerClose: $('pickerClose'),
+  pickerModeRow: $('pickerModeRow'),
+  pickerModeSolid: $('pickerModeSolid'),
+  pickerModeTransparent: $('pickerModeTransparent'),
+  pickerBody: $('pickerBody'),
+  pickerTransparentNote: $('pickerTransparentNote'),
+  pickerToSolid: $('pickerToSolid'),
+  svPlane: $('svPlane'),
+  svPointer: $('svPointer'),
+  hueRange: $('hueRange'),
+  hexInput: $('hexInput'),
+  rgbReadout: $('rgbReadout'),
+  eyedropperBtn: $('eyedropperBtn'),
+  copyHexBtn: $('copyHexBtn'),
+  quickSwatches: $('quickSwatches'),
+  toastRegion: $('toastRegion'),
+};
+
+const mobileQuery = window.matchMedia('(max-width: 860px)');
+
+const layerNodes = {};
+const presetNodes = new Map();
+const sizeNodes = new Map();
+
+let state = loadState();
+
+let previewRaf = 0;
+let saveTimer = 0;
+
+let pickerOpen = false;
+let pickerLayer = null;
+let pickerHsv = { h: 0, s: 0, v: 0 };
+let svDragging = false;
+let viewportRaf = 0;
+let exporting = false;
+
+/* --------------------------------------------------------------------------
+   状态：默认值、校验与本地持久化
+   -------------------------------------------------------------------------- */
+function createDefaultState() {
+  const firstPreset = presets[0];
+  return {
+    background: defaults.background,
+    transparent: defaults.transparent,
+    base: defaults.base,
+    ring: defaults.ring,
+    line: defaults.line,
+    center: defaults.center,
+    blur: defaults.blur,
+    uiBlur: limits.glassBlurDefault,
+    size: defaults.size,
+    preset: firstPreset ? firstPreset.id : 'custom',
+  };
+}
+
+function detectPreset(candidate) {
+  if (candidate.transparent) return 'custom';
+  const matched = presets.find((preset) => Object.entries(preset.colors).every(
+    ([key, value]) => value.toUpperCase() === String(candidate[key]).toUpperCase(),
+  ));
+  return matched ? matched.id : 'custom';
+}
+
+function sanitizeState(raw) {
+  const clean = createDefaultState();
+  if (!raw || typeof raw !== 'object') return clean;
+
+  for (const key of LAYER_KEYS) {
+    const hex = normalizeHex(raw[key]);
+    if (hex) clean[key] = hex;
+  }
+  if (typeof raw.transparent === 'boolean') clean.transparent = raw.transparent;
+
+  if (typeof raw.blur === 'number' && Number.isFinite(raw.blur)) {
+    clean.blur = Math.round(clamp(raw.blur, limits.blurMin, limits.avatarBlurUiMax));
+  }
+  if (typeof raw.uiBlur === 'number' && Number.isFinite(raw.uiBlur)) {
+    clean.uiBlur = Math.round(clamp(raw.uiBlur, 0, limits.glassBlurMax));
+  }
+  if (EXPORT_SIZES.includes(raw.size)) clean.size = raw.size;
+
+  clean.preset = detectPreset(clean);
+  return clean;
+}
+
+function loadState() {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    return sanitizeState(raw ? JSON.parse(raw) : null);
+  } catch (error) {
+    console.warn('读取本机设置失败，使用默认值。', error);
+    return createDefaultState();
+  }
+}
+
+function setSaveIndicator(mode) {
+  el.saveState.classList.toggle('is-saving', mode === 'saving');
+  el.saveState.classList.toggle('is-error', mode === 'error');
+  el.saveStateText.textContent = mode === 'saving'
+    ? '保存中…'
+    : mode === 'error' ? '本机存储不可用' : '已自动保存';
+}
+
+function scheduleSave() {
+  setSaveIndicator('saving');
+  window.clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      setSaveIndicator('saved');
+    } catch (error) {
+      console.warn('保存本机设置失败。', error);
+      setSaveIndicator('error');
+    }
+  }, 180);
+}
+
+function avatarConfig() {
+  return {
+    background: state.background,
+    transparent: state.transparent,
+    base: state.base,
+    ring: state.ring,
+    line: state.line,
+    center: state.center,
+    blur: state.blur,
+  };
+}
+
+/* --------------------------------------------------------------------------
+   构建静态节点
+   -------------------------------------------------------------------------- */
+function renderLayerList() {
+  el.layerList.innerHTML = LAYER_META.map((layer) => `
+    <button type="button" class="layer-row" data-layer="${layer.key}" aria-haspopup="dialog" aria-expanded="false" aria-controls="colorPicker">
+      <span class="layer-swatch" aria-hidden="true"></span>
+      <span class="layer-info">
+        <span class="layer-name">${layer.name}<em>${layer.en}</em></span>
+        <span class="layer-desc">${layer.desc}</span>
+      </span>
+      <span class="layer-hex" aria-hidden="true"></span>
+      <svg class="layer-arrow" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-chevron"></use></svg>
+    </button>
+  `).join('');
+
+  el.layerList.querySelectorAll('.layer-row').forEach((row) => {
+    const key = row.dataset.layer;
+    layerNodes[key] = {
+      row,
+      swatch: row.querySelector('.layer-swatch'),
+      hex: row.querySelector('.layer-hex'),
+    };
+  });
+}
+
+function renderPresetGrid() {
+  el.presetGrid.innerHTML = presets.map((preset, index) => {
+    const meta = preset.tag || `NO.${String(index + 1).padStart(2, '0')}`;
+    return `
+      <button type="button" class="preset-card" data-preset="${preset.id}" aria-pressed="false" title="${preset.name}${preset.tag ? ` · ${preset.tag}` : ''}">
+        <canvas class="preset-card__mini" width="96" height="96" data-mini="${preset.id}" aria-hidden="true"></canvas>
+        <span class="preset-card__body">
+          <span class="preset-card__name">${preset.name}</span>
+          <span class="preset-card__meta">${meta}</span>
+        </span>
+        <span class="preset-card__check" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#icon-check"></use></svg></span>
+      </button>
+    `;
+  }).join('');
+
+  el.presetGrid.querySelectorAll('.preset-card').forEach((card) => {
+    const id = card.dataset.preset;
+    const mini = card.querySelector('canvas');
+    const preset = presets.find((item) => item.id === id);
+    if (preset && mini) {
+      drawAvatar(mini, { ...preset.colors, transparent: false, blur: 0 }, geometry);
+    }
+    presetNodes.set(id, card);
+  });
+}
+
+function renderSizeOptions() {
+  el.sizeOptions.innerHTML = EXPORT_SIZES.map((size) => (
+    `<button type="button" class="size-option" data-size="${size}" aria-pressed="false" title="导出 ${size} × ${size} PNG">${size}</button>`
+  )).join('');
+
+  el.sizeOptions.querySelectorAll('.size-option').forEach((button) => {
+    sizeNodes.set(Number(button.dataset.size), button);
+  });
+}
+
+function renderQuickSwatches() {
+  el.quickSwatches.innerHTML = QUICK_SWATCHES.map((hex) => (
+    `<button type="button" class="quick-swatch" style="--swatch:${hex}" data-hex="${hex}" aria-label="使用色值 ${hex}" aria-pressed="false" title="${hex}"></button>`
+  )).join('');
+}
+
+/* --------------------------------------------------------------------------
+   预览绘制
+   -------------------------------------------------------------------------- */
+function schedulePreview() {
+  if (previewRaf) return;
+  previewRaf = window.requestAnimationFrame(() => {
+    previewRaf = 0;
+    drawPreviewNow();
+  });
+}
+
+function drawPreviewNow() {
+  const config = avatarConfig();
+  drawAvatar(el.avatarCanvas, config, geometry);
+  drawAvatar(el.brandMark, { ...config, blur: 0 }, geometry);
+}
+
+/* --------------------------------------------------------------------------
+   状态 → 界面
+   -------------------------------------------------------------------------- */
+function rgbCsv(value) {
+  const { r, g, b } = hexToRgb(value);
+  return `${r}, ${g}, ${b}`;
+}
+
+function buildAmbientTones(current) {
+  const accentTone = ambientTone(current.line);
+  const candidates = [
+    ['base', current.base],
+    ['ring', current.ring],
+    ['center', current.center],
+  ].sort((a, b) => channelSpread(b[1]) - channelSpread(a[1]));
+
+  const secondaryTone = ambientTone(candidates[0][1]);
+  const tertiaryTone = ambientTone(rotateHue(current.center, 44));
+  return {
+    a: rgbCsv(accentTone),
+    b: rgbCsv(secondaryTone),
+    c: rgbCsv(tertiaryTone),
+  };
+}
+
+function setRangeFill(input, percent) {
+  input.style.setProperty('--fill', `${clamp(percent, 0, 100).toFixed(2)}%`);
+}
+
+function formatPx(value) {
+  return `${Number.isInteger(value) ? value : Number(value).toFixed(1)} px`;
+}
+
+function updateLayerRows() {
+  for (const key of LAYER_KEYS) {
+    const node = layerNodes[key];
+    const isAlpha = key === 'background' && state.transparent;
+    const active = pickerOpen && pickerLayer === key;
+
+    node.swatch.style.setProperty('--swatch', state[key]);
+    node.swatch.dataset.transparent = isAlpha ? 'true' : 'false';
+    node.hex.textContent = isAlpha ? '透明' : state[key];
+    node.row.classList.toggle('is-active', active);
+    node.row.setAttribute('aria-expanded', String(active));
+  }
+}
+
+function renderTokens() {
+  el.tokenStrip.innerHTML = LAYER_META.map((layer) => {
+    const isAlpha = layer.key === 'background' && state.transparent;
+    const value = state[layer.key];
+    const display = isAlpha ? '透明' : value;
+    const dot = isAlpha
+      ? '<span class="token-chip__dot token-chip__dot--alpha" aria-hidden="true"></span>'
+      : `<span class="token-chip__dot" style="background:${value}" aria-hidden="true"></span>`;
+    return `
+      <div class="token-chip" title="${layer.name}：${display}">
+        ${dot}
+        <span class="token-chip__label">${layer.name}</span>
+        <span class="token-chip__hex">${display}</span>
+      </div>
+    `;
+  }).join('');
+}
+
+function applyState(options = {}) {
+  const {
+    persist = true,
+    pickerSync = 'derive',
+    syncHexInput = true,
+    skipPickerReposition = false,
+  } = options;
+
+  state.preset = detectPreset(state);
+
+  const root = document.documentElement;
+  const accent = toUiAccent(state.line);
+  const tones = buildAmbientTones(state);
+  const glassAlpha = 0.88 - (state.uiBlur / limits.glassBlurMax) * 0.24;
+
+  root.style.setProperty('--accent', accent.accent);
+  root.style.setProperty('--accent-rgb', accent.rgb);
+  root.style.setProperty('--accent-ink', accent.ink);
+  root.style.setProperty('--ui-blur', `${state.uiBlur}px`);
+  root.style.setProperty('--glass-alpha', glassAlpha.toFixed(3));
+  root.style.setProperty('--ambient-a', tones.a);
+  root.style.setProperty('--ambient-b', tones.b);
+  root.style.setProperty('--ambient-c', tones.c);
+  root.style.setProperty('--base-rgb', rgbCsv(state.base));
+  root.style.setProperty('--ring-rgb', rgbCsv(state.ring));
+  root.style.setProperty('--line-rgb', rgbCsv(state.line));
+  root.style.setProperty('--center-rgb', rgbCsv(state.center));
+
+  el.previewFrame.classList.toggle('is-transparent', state.transparent);
+  el.transparentToggle.setAttribute('aria-checked', String(state.transparent));
+
+  updateLayerRows();
+
+  // 滑块
+  el.avatarBlurRange.value = String(state.blur);
+  el.avatarBlurValue.textContent = formatPx(state.blur);
+  setRangeFill(el.avatarBlurRange, (state.blur / limits.avatarBlurUiMax) * 100);
+
+  el.glassBlurRange.value = String(state.uiBlur);
+  el.glassBlurValue.textContent = formatPx(state.uiBlur);
+  setRangeFill(el.glassBlurRange, (state.uiBlur / limits.glassBlurMax) * 100);
+
+  // 预设
+  presetNodes.forEach((card, id) => {
+    const active = id === state.preset;
+    card.classList.toggle('is-active', active);
+    card.setAttribute('aria-pressed', String(active));
+  });
+
+  const activePreset = presets.find((preset) => preset.id === state.preset);
+  el.presetLabel.textContent = activePreset ? activePreset.name : '自定义配色';
+  el.stageSpecLabel.textContent = `导出 ${state.size} px`;
+
+  // 导出尺寸与格式
+  sizeNodes.forEach((button, size) => {
+    const active = size === state.size;
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-pressed', String(active));
+  });
+  el.sizeNote.textContent = `${state.size} × ${state.size}`;
+  el.formatLabel.textContent = state.transparent ? 'PNG · RGBA' : 'PNG · RGB';
+
+  renderTokens();
+  schedulePreview();
+
+  if (pickerOpen) {
+    if (pickerSync === 'preserve') {
+      updatePickerChrome({ syncHexInput });
+    } else {
+      syncPickerFromLayer();
+    }
+    if (!skipPickerReposition) positionPicker();
+  }
+
+  if (persist) scheduleSave();
+}
+
+/* --------------------------------------------------------------------------
+   调色盘浮层
+   -------------------------------------------------------------------------- */
+function updatePickerChrome({ syncHexInput = true } = {}) {
+  if (!pickerLayer) return;
+
+  const { h, s, v } = pickerHsv;
+  const hex = hsvToHex(h, s, v);
+  const { r, g, b } = hexToRgb(hex);
+
+  el.svPlane.style.backgroundColor = `hsl(${Math.round(h)}, 100%, 50%)`;
+  el.svPointer.style.left = `${(s * 100).toFixed(2)}%`;
+  el.svPointer.style.top = `${((1 - v) * 100).toFixed(2)}%`;
+  el.svPointer.style.setProperty('--pointer-color', hex);
+
+  el.hueRange.value = String(Math.round(h));
+  el.hueRange.style.setProperty('--hue-color', `hsl(${Math.round(h)}, 100%, 50%)`);
+
+  if (syncHexInput) el.hexInput.value = hex;
+  el.rgbReadout.textContent = `${r}, ${g}, ${b}`;
+  el.svPlane.setAttribute('aria-valuenow', String(Math.round(s * 100)));
+  el.svPlane.setAttribute(
+    'aria-valuetext',
+    `饱和度 ${Math.round(s * 100)}%，明度 ${Math.round(v * 100)}%，当前色值 ${hex}`,
+  );
+
+  el.quickSwatches.querySelectorAll('.quick-swatch').forEach((swatch) => {
+    const active = swatch.dataset.hex === hex;
+    swatch.classList.toggle('is-active', active);
+    swatch.setAttribute('aria-pressed', String(active));
+  });
+}
+
+function syncPickerFromLayer() {
+  if (!pickerOpen || !pickerLayer) return;
+
+  const isBackground = pickerLayer === 'background';
+  const isTransparent = isBackground && state.transparent;
+
+  el.pickerModeRow.hidden = !isBackground;
+  el.pickerModeSolid.classList.toggle('is-active', !state.transparent);
+  el.pickerModeSolid.setAttribute('aria-pressed', String(!state.transparent));
+  el.pickerModeTransparent.classList.toggle('is-active', state.transparent);
+  el.pickerModeTransparent.setAttribute('aria-pressed', String(state.transparent));
+
+  el.pickerBody.hidden = isTransparent;
+  el.pickerTransparentNote.hidden = !isTransparent;
+
+  if (isTransparent) {
+    el.rgbReadout.textContent = '—';
+    return;
+  }
+
+  pickerHsv = rgbStringToHsv(state[pickerLayer]);
+  updatePickerChrome();
+}
+
+function openPicker(layerKey, anchorRow) {
+  if (!LAYER_BY_KEY[layerKey]) return;
+
+  pickerOpen = true;
+  pickerLayer = layerKey;
+  el.pickerTitle.textContent = LAYER_BY_KEY[layerKey].name;
+  el.picker.hidden = false;
+  el.picker.dataset.sheet = mobileQuery.matches ? 'true' : 'false';
+  syncPickerFromLayer();
+  updateLayerRows();
+  positionPicker();
+
+  // 键盘打开时把焦点交给色板，方便方向键微调；不影响鼠标操作。
+  if (document.activeElement === anchorRow && anchorRow.matches(':focus-visible')) {
+    el.svPlane.focus({ preventScroll: true });
+  }
+}
+
+function closePicker({ restoreFocus = false } = {}) {
+  if (!pickerOpen) return;
+  const lastLayer = pickerLayer;
+  pickerOpen = false;
+  pickerLayer = null;
+  svDragging = false;
+  el.picker.hidden = true;
+  el.picker.dataset.sheet = 'false';
+  el.picker.style.left = '';
+  el.picker.style.top = '';
+  updateLayerRows();
+
+  if (restoreFocus && lastLayer && layerNodes[lastLayer]) {
+    layerNodes[lastLayer].row.focus({ preventScroll: true });
+  }
+}
+
+function positionPicker() {
+  if (!pickerOpen) return;
+
+  if (mobileQuery.matches) {
+    el.picker.dataset.sheet = 'true';
+    el.picker.style.left = '';
+    el.picker.style.top = '';
+    return;
+  }
+
+  el.picker.dataset.sheet = 'false';
+  const node = layerNodes[pickerLayer];
+  const anchor = node ? node.swatch : null;
+  if (!anchor) return;
+
+  const rect = anchor.getBoundingClientRect();
+  const gap = 14;
+  const margin = 12;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const pw = el.picker.offsetWidth || 300;
+  const ph = el.picker.offsetHeight || 430;
+
+  let left = rect.right + gap;
+  if (left + pw > vw - margin) {
+    left = rect.left - pw - gap;
+    if (left < margin) left = clamp(rect.left, margin, Math.max(margin, vw - pw - margin));
+  }
+  left = clamp(left, margin, Math.max(margin, vw - pw - margin));
+
+  let top = rect.top - 26;
+  if (top + ph > vh - margin) top = vh - margin - ph;
+  top = clamp(top, margin, Math.max(margin, vh - ph - margin));
+
+  el.picker.style.left = `${Math.round(left)}px`;
+  el.picker.style.top = `${Math.round(top)}px`;
+}
+
+function scheduleViewportUpdate() {
+  if (viewportRaf) return;
+  viewportRaf = window.requestAnimationFrame(() => {
+    viewportRaf = 0;
+    if (!pickerOpen) return;
+    el.picker.dataset.sheet = mobileQuery.matches ? 'true' : 'false';
+    positionPicker();
+  });
+}
+
+function commitPickerHsv({ fromHexInput = false } = {}) {
+  if (!pickerLayer) return;
+  const hex = hsvToHex(pickerHsv.h, pickerHsv.s, pickerHsv.v);
+  state[pickerLayer] = hex;
+  applyState({
+    pickerSync: 'preserve',
+    syncHexInput: !fromHexInput,
+    skipPickerReposition: true,
+  });
+}
+
+function updatePickerFromPointer(event) {
+  const rect = el.svPlane.getBoundingClientRect();
+  pickerHsv.s = clamp((event.clientX - rect.left) / rect.width, 0, 1);
+  pickerHsv.v = clamp(1 - (event.clientY - rect.top) / rect.height, 0, 1);
+  commitPickerHsv();
+}
+
+/* --------------------------------------------------------------------------
+   调色盘交互
+   -------------------------------------------------------------------------- */
+function bindPickerEvents() {
+  el.layerList.addEventListener('click', (event) => {
+    const row = event.target.closest('.layer-row');
+    if (!row) return;
+    const key = row.dataset.layer;
+    if (pickerOpen && pickerLayer === key) {
+      closePicker();
+    } else {
+      openPicker(key, row);
+    }
+  });
+
+  el.pickerClose.addEventListener('click', () => closePicker({ restoreFocus: true }));
+
+  el.pickerModeSolid.addEventListener('click', () => {
+    if (!state.transparent) return;
+    state.transparent = false;
+    applyState({ pickerSync: 'derive' });
+  });
+
+  el.pickerModeTransparent.addEventListener('click', () => {
+    if (state.transparent) return;
+    state.transparent = true;
+    applyState({ pickerSync: 'derive' });
+  });
+
+  el.pickerToSolid.addEventListener('click', () => {
+    state.transparent = false;
+    applyState({ pickerSync: 'derive' });
+  });
+
+  el.svPlane.addEventListener('pointerdown', (event) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    svDragging = true;
+    el.svPlane.focus({ preventScroll: true });
+    try {
+      el.svPlane.setPointerCapture(event.pointerId);
+    } catch (error) {
+      /* 部分浏览器在合成事件下不支持捕获，忽略即可。 */
+    }
+    updatePickerFromPointer(event);
+  });
+
+  el.svPlane.addEventListener('pointermove', (event) => {
+    if (!svDragging) return;
+    updatePickerFromPointer(event);
+  });
+
+  const endSvDrag = (event) => {
+    if (!svDragging) return;
+    svDragging = false;
+    try {
+      el.svPlane.releasePointerCapture(event.pointerId);
+    } catch (error) {
+      /* 已释放时忽略。 */
+    }
+  };
+  el.svPlane.addEventListener('pointerup', endSvDrag);
+  el.svPlane.addEventListener('pointercancel', endSvDrag);
+  el.svPlane.addEventListener('lostpointercapture', () => { svDragging = false; });
+
+  el.svPlane.addEventListener('keydown', (event) => {
+    const step = event.shiftKey ? 0.1 : 0.02;
+    let handled = true;
+    switch (event.key) {
+      case 'ArrowLeft': pickerHsv.s = clamp(pickerHsv.s - step, 0, 1); break;
+      case 'ArrowRight': pickerHsv.s = clamp(pickerHsv.s + step, 0, 1); break;
+      case 'ArrowUp': pickerHsv.v = clamp(pickerHsv.v + step, 0, 1); break;
+      case 'ArrowDown': pickerHsv.v = clamp(pickerHsv.v - step, 0, 1); break;
+      default: handled = false;
+    }
+    if (handled) {
+      event.preventDefault();
+      commitPickerHsv();
+    }
+  });
+
+  el.hueRange.addEventListener('input', () => {
+    pickerHsv.h = Number(el.hueRange.value) % 360;
+    commitPickerHsv();
+  });
+
+  el.hexInput.addEventListener('focus', () => {
+    el.hexInput.select();
+  });
+
+  el.hexInput.addEventListener('input', () => {
+    if (!pickerLayer) return;
+    const cleaned = el.hexInput.value.trim().replace(/^#/, '');
+    if (!/^[0-9a-fA-F]{6}$/.test(cleaned)) return;
+    const hex = `#${cleaned.toUpperCase()}`;
+    pickerHsv = rgbStringToHsv(hex);
+    state[pickerLayer] = hex;
+    applyState({ pickerSync: 'preserve', syncHexInput: false, skipPickerReposition: true });
+  });
+
+  el.hexInput.addEventListener('blur', () => {
+    if (pickerOpen && pickerLayer) syncPickerFromLayer();
+  });
+
+  el.hexInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      el.hexInput.blur();
+    }
+  });
+
+  el.quickSwatches.addEventListener('click', (event) => {
+    const button = event.target.closest('.quick-swatch');
+    if (!button || !pickerLayer) return;
+    const hex = normalizeHex(button.dataset.hex);
+    if (!hex) return;
+    pickerHsv = rgbStringToHsv(hex);
+    state[pickerLayer] = hex;
+    applyState({ pickerSync: 'preserve', skipPickerReposition: true });
+  });
+
+  el.copyHexBtn.addEventListener('click', async () => {
+    if (!pickerLayer) return;
+    const value = state[pickerLayer];
+    const copied = await copyText(value);
+    showToast(copied ? `已复制 ${value}` : '复制失败，请手动选择色值', copied ? 'success' : 'error');
+  });
+
+  if ('EyeDropper' in window) {
+    el.eyedropperBtn.hidden = false;
+    el.eyedropperBtn.addEventListener('click', async () => {
+      if (!pickerLayer) return;
+      try {
+        const result = await new window.EyeDropper().open();
+        const hex = normalizeHex(result && result.sRGBHex);
+        if (!hex) return;
+        pickerHsv = rgbStringToHsv(hex);
+        state[pickerLayer] = hex;
+        applyState({ pickerSync: 'preserve', skipPickerReposition: true });
+      } catch (error) {
+        if (!error || error.name !== 'AbortError') console.warn('屏幕取色失败：', error);
+      }
+    });
+  }
+
+  // 点击浮层外部关闭；图层行自身由 click 处理器切换/替换，不在这里拦截。
+  document.addEventListener('pointerdown', (event) => {
+    if (!pickerOpen) return;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (el.picker.contains(target) || target.closest('.layer-row')) return;
+    closePicker();
+  }, true);
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && pickerOpen) {
+      event.preventDefault();
+      closePicker({ restoreFocus: true });
+    }
+  });
+
+  window.addEventListener('resize', scheduleViewportUpdate);
+  window.addEventListener('scroll', scheduleViewportUpdate, true);
+}
+
+/* --------------------------------------------------------------------------
+   配色操作：预设、随机灵感、重置
+   -------------------------------------------------------------------------- */
+function applyPreset(presetId) {
+  const preset = presets.find((item) => item.id === presetId);
+  if (!preset) return;
+  Object.assign(state, preset.colors, { transparent: false, preset: preset.id });
+  applyState({ pickerSync: 'derive' });
+}
+
+function randomInt(min, max) {
+  return Math.floor(Math.random() * (max - min + 1)) + min;
+}
+
+function makeInspiredPalette() {
+  const hue = randomInt(0, 359);
+  const background = '#06080C';
+  const offsets = [42, 150, 180, 205];
+  const offset = offsets[randomInt(0, offsets.length - 1)];
+  const lightMode = Math.random() < 0.24;
+
+  if (lightMode) {
+    const base = hslToHex(hue, 32 + Math.random() * 36, 88 + Math.random() * 5);
+    const center = hslToHex(hue + 16, 28 + Math.random() * 34, 82 + Math.random() * 6);
+    const ring = hslToHex(hue + offset, 58 + Math.random() * 24, 36 + Math.random() * 9);
+    const line = hslToHex(hue + offset + 28, 55 + Math.random() * 26, 43 + Math.random() * 8);
+    return { background, base, ring, line, center };
+  }
+
+  const saturation = 48 + Math.random() * 34;
+  const baseLight = 13 + Math.random() * 8;
+  const base = hslToHex(hue, saturation, baseLight);
+  const center = hslToHex(hue + 14, saturation - 6, Math.max(9, baseLight - 3));
+  const ring = Math.random() < 0.7
+    ? hslToHex(hue, 10 + Math.random() * 16, 95 + Math.random() * 4)
+    : '#FFFFFF';
+  const line = hslToHex(hue + offset, 70 + Math.random() * 24, 61 + Math.random() * 7);
+  return { background, base, ring, line, center };
+}
+
+function shufflePalette() {
+  Object.assign(state, makeInspiredPalette(), { transparent: false });
+  applyState({ pickerSync: 'derive' });
+  showToast('已生成一组新的协调配色');
+}
+
+function resetToDefault() {
+  closePicker();
+  state = createDefaultState();
+  applyState({ persist: true });
+  showToast('已恢复初始预设与清晰效果');
+}
+
+/* --------------------------------------------------------------------------
+   导出 PNG
+   -------------------------------------------------------------------------- */
+async function exportPng() {
+  if (exporting) return;
+  exporting = true;
+
+  const labels = el.exportLabels.map((label) => label.textContent);
+  el.exportBtns.forEach((button) => {
+    button.disabled = true;
+    button.classList.add('is-loading');
+    button.setAttribute('aria-busy', 'true');
+  });
+  el.exportLabels.forEach((label) => { label.textContent = '正在渲染…'; });
+
+  try {
+    const exportPreset = presets.find((item) => item.id === state.preset);
+    const presetName = exportPreset ? exportPreset.name : '自定义配色';
+    const payload = { ...avatarConfig(), size: state.size };
+    const filename = `环刻_群头像打底_${presetName}_${payload.size}.png`;
+    const response = await fetch('/api/render', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'image/png' },
+      body: JSON.stringify(payload),
+    });
+
+    if (!response.ok) {
+      let message = `服务返回 ${response.status}`;
+      try {
+        const data = await response.json();
+        if (data && data.error) message = data.error;
+      } catch (error) {
+        /* 非 JSON 错误体，沿用状态码提示。 */
+      }
+      throw new Error(message);
+    }
+
+    const blob = await response.blob();
+    const objectUrl = URL.createObjectURL(blob);
+
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = filename;
+    link.rel = 'noopener';
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 2500);
+
+    showToast(`已导出 ${filename}`);
+  } catch (error) {
+    console.error('导出失败：', error);
+    const message = error instanceof TypeError
+      ? '无法连接渲染服务，请确认 Flask 服务正在运行'
+      : (error && error.message ? error.message : '未知错误');
+    showToast(`导出失败：${message}`, 'error');
+  } finally {
+    exporting = false;
+    el.exportBtns.forEach((button) => {
+      button.disabled = false;
+      button.classList.remove('is-loading');
+      button.removeAttribute('aria-busy');
+    });
+    el.exportLabels.forEach((label, index) => {
+      label.textContent = labels[index] || '导出 PNG';
+    });
+  }
+}
+
+/* --------------------------------------------------------------------------
+   通用交互：复制、Toast、快捷键
+   -------------------------------------------------------------------------- */
+async function copyText(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (error) {
+    /* 继续走降级复制。 */
+  }
+
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', '');
+  area.style.position = 'fixed';
+  area.style.top = '-1000px';
+  area.style.opacity = '0';
+  document.body.appendChild(area);
+  area.select();
+  let copied = false;
+  try {
+    copied = document.execCommand('copy');
+  } catch (error) {
+    copied = false;
+  }
+  area.remove();
+  return copied;
+}
+
+function showToast(message, type = 'success') {
+  while (el.toastRegion.children.length >= 3) {
+    el.toastRegion.firstElementChild.remove();
+  }
+
+  const toast = document.createElement('div');
+  toast.className = `toast${type === 'error' ? ' toast--error' : ''}`;
+  toast.setAttribute('role', 'status');
+
+  const dot = document.createElement('span');
+  dot.className = 'toast__dot';
+  dot.setAttribute('aria-hidden', 'true');
+  dot.innerHTML = `<svg viewBox="0 0 24 24"><use href="#icon-${type === 'error' ? 'close' : 'check'}"></use></svg>`;
+
+  const text = document.createElement('span');
+  text.textContent = message;
+
+  toast.append(dot, text);
+  el.toastRegion.appendChild(toast);
+  window.requestAnimationFrame(() => toast.classList.add('is-visible'));
+
+  const lifespan = type === 'error' ? 5400 : 3200;
+  window.setTimeout(() => {
+    toast.classList.remove('is-visible');
+    window.setTimeout(() => toast.remove(), 340);
+  }, lifespan);
+}
+
+/* --------------------------------------------------------------------------
+   其余控件事件
+   -------------------------------------------------------------------------- */
+function bindEvents() {
+  bindPickerEvents();
+
+  el.transparentToggle.addEventListener('click', () => {
+    state.transparent = !state.transparent;
+    applyState();
+  });
+
+  el.avatarBlurRange.addEventListener('input', () => {
+    state.blur = Number(el.avatarBlurRange.value);
+    applyState({ pickerSync: 'preserve', skipPickerReposition: true });
+  });
+
+  el.glassBlurRange.addEventListener('input', () => {
+    state.uiBlur = Number(el.glassBlurRange.value);
+    applyState({ pickerSync: 'preserve', skipPickerReposition: true });
+  });
+
+  el.presetGrid.addEventListener('click', (event) => {
+    const card = event.target.closest('.preset-card');
+    if (!card) return;
+    applyPreset(card.dataset.preset);
+  });
+
+  el.shuffleBtn.addEventListener('click', shufflePalette);
+
+  el.sizeOptions.addEventListener('click', (event) => {
+    const button = event.target.closest('.size-option');
+    if (!button) return;
+    const size = Number(button.dataset.size);
+    if (!EXPORT_SIZES.includes(size) || size === state.size) return;
+    state.size = size;
+    applyState({ pickerSync: 'preserve', skipPickerReposition: true });
+  });
+
+  el.resetBtn.addEventListener('click', resetToDefault);
+
+  el.exportBtns.forEach((button) => {
+    button.addEventListener('click', exportPng);
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+      event.preventDefault();
+      exportPng();
+    }
+  });
+}
+
+/* --------------------------------------------------------------------------
+   初始化
+   -------------------------------------------------------------------------- */
+function init() {
+  el.avatarBlurRange.max = String(limits.avatarBlurUiMax);
+  el.glassBlurRange.max = String(limits.glassBlurMax);
+
+  renderLayerList();
+  renderPresetGrid();
+  renderSizeOptions();
+  renderQuickSwatches();
+  bindEvents();
+
+  applyState({ persist: false });
+  drawPreviewNow();
+}
+
+init();

@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090b10">
+  <meta name="description" content="环刻 · 群头像打底工坊：为群头像自由调色、设置柔焦与毛玻璃，并导出无损 PNG。">
+  <title>环刻 · 群头像打底工坊</title>
+  <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+
+  <!-- 图标库：全部内联，离线可用 -->
+  <svg class="svg-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+    <symbol id="icon-download" viewBox="0 0 24 24">
+      <path d="M12 4v11m0 0 4.2-4.2M12 15l-4.2-4.2M5 19.5h14"/>
+    </symbol>
+    <symbol id="icon-reset" viewBox="0 0 24 24">
+      <path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.4"/>
+      <path d="M3.5 3.8v4.6h4.6"/>
+    </symbol>
+    <symbol id="icon-sparkles" viewBox="0 0 24 24">
+      <path d="M11 3.5 12.6 8 17 9.6 12.6 11.2 11 15.7 9.4 11.2 5 9.6 9.4 8 11 3.5Z"/>
+      <path d="m18.5 14 .8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2Z"/>
+    </symbol>
+    <symbol id="icon-close" viewBox="0 0 24 24">
+      <path d="m6.5 6.5 11 11m0-11-11 11"/>
+    </symbol>
+    <symbol id="icon-check" viewBox="0 0 24 24">
+      <path d="m5 12.5 4.3 4.3L19 7"/>
+    </symbol>
+    <symbol id="icon-chevron" viewBox="0 0 24 24">
+      <path d="m9 6 6 6-6 6"/>
+    </symbol>
+    <symbol id="icon-pipette" viewBox="0 0 24 24">
+      <path d="m3 21 .8-3.2L13.2 8.4l2.4 2.4L6.2 20.2 3 21Z"/>
+      <path d="m14.4 7.2 3-3a1.8 1.8 0 0 1 2.5 2.5l-3 3m-2.5-2.5 2.5 2.5m-5.6 1 2.7 2.7"/>
+    </symbol>
+    <symbol id="icon-copy" viewBox="0 0 24 24">
+      <rect x="9" y="9" width="11" height="11" rx="2.5"/>
+      <path d="M5.5 15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v.5"/>
+    </symbol>
+  </svg>
+
+  <!-- 动态环境光：颜色跟随当前图层配色 -->
+  <div class="ambient" aria-hidden="true">
+    <span class="ambient__blob ambient__blob--a"></span>
+    <span class="ambient__blob ambient__blob--b"></span>
+    <span class="ambient__blob ambient__blob--c"></span>
+    <span class="ambient__grid"></span>
+    <span class="ambient__vignette"></span>
+  </div>
+
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="环刻 · 群头像打底工坊">
+      <canvas id="brandMark" class="brand__mark" width="96" height="96" aria-hidden="true"></canvas>
+      <span class="brand__copy">
+        <strong>环刻</strong>
+        <small>RING ATELIER</small>
+      </span>
+    </a>
+
+    <div class="topbar__title" aria-hidden="true">
+      <span>群头像打底工坊</span>
+      <i></i>
+      <span class="topbar__sub">Analytic Circle Studio</span>
+    </div>
+
+    <div class="topbar__actions">
+      <span class="save-state" id="saveState" role="status" aria-live="polite">
+        <i></i><span id="saveStateText">已自动保存</span>
+      </span>
+      <button class="btn btn--ghost" id="resetBtn" type="button" title="恢复默认预设与效果">
+        <svg class="btn__icon" aria-hidden="true"><use href="#icon-reset"></use></svg>
+        <span>重置</span>
+      </button>
+      <button class="btn btn--primary js-export" id="exportTopBtn" type="button" title="导出 PNG（Ctrl / ⌘ + Enter）">
+        <svg class="btn__icon" aria-hidden="true"><use href="#icon-download"></use></svg>
+        <span class="btn__label js-export-label">导出 PNG</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="workspace">
+
+    <!-- 左栏：调色台 -->
+    <aside class="panel panel--controls" aria-label="调色台">
+      <div class="panel__scroll" id="controlsScroll">
+
+        <section class="panel-section">
+          <div class="section-heading">
+            <span class="section-heading__num">01</span>
+            <div class="section-heading__copy">
+              <p class="eyebrow">COLOR LAB</p>
+              <h2>组件调色</h2>
+            </div>
+          </div>
+          <p class="section-desc">五个图层彼此独立。点击任意图层，打开调色盘精细调色。</p>
+
+          <div class="layer-list" id="layerList" role="group" aria-label="图层列表"></div>
+
+          <div class="inline-setting">
+            <div class="inline-setting__copy">
+              <strong>透明画布</strong>
+              <span>圆外不保留底色，导出 RGBA PNG</span>
+            </div>
+            <button class="switch" id="transparentToggle" type="button" role="switch" aria-checked="false" aria-label="透明画布">
+              <span class="switch__thumb"></span>
+            </button>
+          </div>
+        </section>
+
+        <section class="panel-section">
+          <div class="section-heading">
+            <span class="section-heading__num">02</span>
+            <div class="section-heading__copy">
+              <p class="eyebrow">SOFTNESS</p>
+              <h2>模糊质感</h2>
+            </div>
+          </div>
+          <p class="section-desc">柔化头像细节，或者调整整块工作台的毛玻璃手感。</p>
+
+          <div class="slider-card">
+            <div class="slider-card__top">
+              <div class="slider-card__title">
+                <label for="avatarBlurRange">圆内柔焦</label>
+                <span class="tag">写入导出图</span>
+              </div>
+              <output class="value-badge" id="avatarBlurValue" for="avatarBlurRange">0 px</output>
+            </div>
+            <input class="range" id="avatarBlurRange" type="range" min="0" max="28" step="1" value="0">
+            <div class="range-scale"><span>清晰</span><span>柔焦</span><span>28 px</span></div>
+            <p class="slider-card__desc">只柔化外圆内部的图层，外轮廓与圆外区域保持干净。</p>
+          </div>
+
+          <div class="slider-card">
+            <div class="slider-card__top">
+              <div class="slider-card__title">
+                <label for="glassBlurRange">界面毛玻璃</label>
+                <span class="tag tag--quiet">仅界面</span>
+              </div>
+              <output class="value-badge" id="glassBlurValue" for="glassBlurRange">18 px</output>
+            </div>
+            <input class="range" id="glassBlurRange" type="range" min="0" max="32" step="1" value="18">
+            <div class="range-scale"><span>通透</span><span>磨砂</span><span>32 px</span></div>
+            <p class="slider-card__desc">实时改变面板的 backdrop blur 与通透度，不影响导出结果。</p>
+          </div>
+        </section>
+
+      </div>
+    </aside>
+
+    <!-- 中栏：实时画布 -->
+    <section class="stage" aria-label="实时预览">
+      <div class="stage__head">
+        <div class="stage__intro">
+          <p class="eyebrow"><span class="live-dot" aria-hidden="true"></span>LIVE CANVAS <span class="eyebrow__sep">/</span> 实时预览</p>
+          <h1>把克制，调成<span>你的颜色。</span></h1>
+        </div>
+        <div class="stage__meta">
+          <span class="meta-pill" id="presetLabel">墨藏青</span>
+          <span class="meta-text" id="stageSpecLabel">导出 1024 px</span>
+        </div>
+      </div>
+
+      <div class="stage__canvas-wrap" id="stageCanvasWrap">
+        <div class="stage__orbit stage__orbit--outer" aria-hidden="true"></div>
+        <div class="stage__orbit stage__orbit--inner" aria-hidden="true"></div>
+        <div class="stage__halo" aria-hidden="true"></div>
+        <div class="preview-frame" id="previewFrame">
+          <canvas id="avatarCanvas" width="1024" height="1024" role="img" aria-label="群头像打底实时预览"></canvas>
+        </div>
+      </div>
+
+      <div class="stage__footer">
+        <div class="token-strip" id="tokenStrip" aria-label="当前五个图层的配色"></div>
+      </div>
+    </section>
+
+    <!-- 右栏：预设与导出 -->
+    <aside class="panel panel--side" aria-label="预设与导出">
+      <div class="panel__scroll">
+
+        <section class="panel-section">
+          <div class="section-heading">
+            <span class="section-heading__num">03</span>
+            <div class="section-heading__copy">
+              <p class="eyebrow">PRESETS</p>
+              <h2>风格预设</h2>
+            </div>
+          </div>
+          <p class="section-desc">十组经典配色，一点即铺满全部图层。</p>
+
+          <div class="preset-grid" id="presetGrid" role="group" aria-label="风格预设"></div>
+
+          <button class="btn btn--soft btn--full" id="shuffleBtn" type="button">
+            <svg class="btn__icon" aria-hidden="true"><use href="#icon-sparkles"></use></svg>
+            <span>随机一组协调配色</span>
+          </button>
+        </section>
+
+        <section class="panel-section">
+          <div class="section-heading">
+            <span class="section-heading__num">04</span>
+            <div class="section-heading__copy">
+              <p class="eyebrow">EXPORT</p>
+              <h2>导出设置</h2>
+            </div>
+          </div>
+
+          <div class="export-card">
+            <div class="export-card__row">
+              <span class="field-label">输出尺寸</span>
+              <span class="field-note" id="sizeNote">1024 × 1024</span>
+            </div>
+            <div class="size-options" id="sizeOptions" role="group" aria-label="导出尺寸"></div>
+
+            <div class="export-meta">
+              <div>
+                <span>文件格式</span>
+                <strong id="formatLabel">PNG · RGB</strong>
+              </div>
+              <div>
+                <span>渲染方式</span>
+                <strong>解析抗锯齿</strong>
+              </div>
+            </div>
+
+            <button class="btn btn--primary btn--large btn--full js-export" id="exportSideBtn" type="button" title="导出 PNG（Ctrl / ⌘ + Enter）">
+              <svg class="btn__icon" aria-hidden="true"><use href="#icon-download"></use></svg>
+              <span class="btn__label js-export-label">导出 PNG</span>
+            </button>
+            <p class="export-note">服务端依据配置逐像素重新渲染，不是画布截图。</p>
+          </div>
+        </section>
+
+        <section class="footnote">
+          <div class="footnote__mark" aria-hidden="true">
+            <span></span>
+          </div>
+          <div>
+            <strong>与 generate_demo.py 同源</strong>
+            <p>R504–462 · 无随机数 · 零字体依赖</p>
+          </div>
+        </section>
+
+      </div>
+    </aside>
+  </main>
+
+  <!-- 调色盘：固定浮层，按图层锚点定位 -->
+  <div class="picker-popover" id="colorPicker" role="dialog" aria-modal="false" aria-labelledby="pickerTitle" hidden>
+    <div class="picker__head">
+      <div>
+        <p class="eyebrow">COLOR PICKER</p>
+        <h3 id="pickerTitle">圆底</h3>
+      </div>
+      <button class="icon-btn" id="pickerClose" type="button" aria-label="关闭调色盘">
+        <svg aria-hidden="true"><use href="#icon-close"></use></svg>
+      </button>
+    </div>
+
+    <div class="picker__mode" id="pickerModeRow" role="group" aria-label="画布背景类型" hidden>
+      <button type="button" id="pickerModeSolid" data-picker-mode="solid">纯色</button>
+      <button type="button" id="pickerModeTransparent" data-picker-mode="transparent">透明</button>
+    </div>
+
+    <div class="picker__body" id="pickerBody">
+      <div class="sv-plane" id="svPlane" tabindex="0" role="slider" aria-label="饱和度与明度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="">
+        <div class="sv-plane__white"></div>
+        <div class="sv-plane__black"></div>
+        <div class="sv-plane__pointer" id="svPointer"></div>
+      </div>
+
+      <div class="hue-row">
+        <label class="sr-only" for="hueRange">色相</label>
+        <input class="hue-range" id="hueRange" type="range" min="0" max="360" step="1" value="0">
+      </div>
+
+      <div class="picker__values">
+        <label class="hex-field">
+          <span>HEX</span>
+          <input id="hexInput" type="text" maxlength="7" spellcheck="false" autocomplete="off" autocapitalize="characters" aria-label="十六进制颜色">
+        </label>
+        <div class="rgb-readout">
+          <span>RGB</span>
+          <strong id="rgbReadout">5, 19, 46</strong>
+        </div>
+        <button class="icon-btn icon-btn--soft" id="eyedropperBtn" type="button" aria-label="从屏幕取色" title="从屏幕取色" hidden>
+          <svg aria-hidden="true"><use href="#icon-pipette"></use></svg>
+        </button>
+      </div>
+
+      <div class="picker__swatches">
+        <div class="picker__subhead">
+          <span>快捷色板</span>
+          <button class="text-btn" id="copyHexBtn" type="button">
+            <svg aria-hidden="true"><use href="#icon-copy"></use></svg>
+            <span>复制色值</span>
+          </button>
+        </div>
+        <div class="quick-swatches" id="quickSwatches"></div>
+      </div>
+    </div>
+
+    <div class="transparent-note" id="pickerTransparentNote" hidden>
+      <div class="transparent-note__icon" aria-hidden="true"><span></span></div>
+      <strong>透明画布已开启</strong>
+      <p>圆外区域不保留任何底色，导出为带透明通道的 RGBA PNG。切回纯色后即可继续调整背景色。</p>
+      <button class="btn btn--soft btn--sm" id="pickerToSolid" type="button">切换为纯色背景</button>
+    </div>
+  </div>
+
+  <div class="toast-region" id="toastRegion" aria-live="polite" aria-atomic="false"></div>
+
+  <noscript>
+    <div class="noscript-note">这个工作台需要启用 JavaScript 才能实时调色与导出。</div>
+  </noscript>
+
+  <script id="app-config" type="application/json">{{ client_config | tojson }}</script>
+  <script type="module" src="{{ url_for('static', filename='js/app.js') }}"></script>
+</body>
+</html>
