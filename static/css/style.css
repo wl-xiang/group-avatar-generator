@@ -32,8 +32,11 @@
   --ambient-c: 108, 74, 168;
 
   --radius-panel: 28px;
-  --radius-card: 20px;
-  --radius-control: 15px;
+  --radius-nested: 14px;
+  --radius-card: 14px;
+  --radius-control: 14px;
+  --radius-swatch: 7px;
+  --radius-badge: 7px;
 
   --font-sans: "Inter", "SF Pro Text", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
   --font-serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
@@ -503,25 +506,54 @@ a {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 18px 20px;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+  /* 原生滚动条隐藏：由面板内侧的自绘轨道显示滚动位置，避免切断面板圆角。 */
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 }
 
 .panel__scroll::-webkit-scrollbar {
-  width: 6px;
+  display: none;
+  width: 0;
+  height: 0;
 }
 
-.panel__scroll::-webkit-scrollbar-track {
-  background: transparent;
+/* 自绘滚动指示器：上下各留 24px，完全避开面板 28px 圆角区域，不占布局宽度。 */
+.panel__scrollbar {
+  position: absolute;
+  top: 24px;
+  right: 7px;
+  bottom: 24px;
+  z-index: 4;
+  width: 4px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease;
 }
 
-.panel__scroll::-webkit-scrollbar-thumb {
+.panel.is-scrollable .panel__scrollbar {
+  opacity: 0.72;
+}
+
+.panel.is-scrollable:hover .panel__scrollbar,
+.panel.is-scrollable:focus-within .panel__scrollbar,
+.panel.is-scrollable.is-scrolling .panel__scrollbar {
+  opacity: 1;
+}
+
+.panel__scrollbar__thumb {
+  display: block;
+  width: 100%;
+  height: 32px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.22);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.05);
+  transition: background-color 0.2s;
+  will-change: transform, height;
 }
 
-.panel__scroll:hover::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.26);
+.panel.is-scrollable:hover .panel__scrollbar__thumb,
+.panel.is-scrollable.is-scrolling .panel__scrollbar__thumb {
+  background: rgba(255, 255, 255, 0.34);
 }
 
 .panel--side .panel__scroll {
@@ -555,7 +587,7 @@ a {
   height: 36px;
   flex-shrink: 0;
   border: 1px solid rgba(255, 255, 255, 0.09);
-  border-radius: 12px;
+  border-radius: var(--radius-nested);
   background: rgba(255, 255, 255, 0.035);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   font-family: var(--font-mono);
@@ -653,7 +685,7 @@ a {
   height: 38px;
   flex-shrink: 0;
   overflow: hidden;
-  border-radius: 12px;
+  border-radius: var(--radius-swatch);
   background: var(--swatch, #000);
   box-shadow:
     0 0 0 1px rgba(255, 255, 255, 0.17),
@@ -828,7 +860,7 @@ a {
 .slider-card {
   padding: 11px 14px 10px;
   border: 1px solid rgba(255, 255, 255, 0.065);
-  border-radius: 16px;
+  border-radius: var(--radius-nested);
   background: rgba(255, 255, 255, 0.028);
 }
 
@@ -883,7 +915,7 @@ a {
   flex-shrink: 0;
   padding: 3px 7px;
   border: 1px solid rgba(255, 255, 255, 0.06);
-  border-radius: 8px;
+  border-radius: var(--radius-badge);
   background: rgba(0, 0, 0, 0.25);
   font-family: var(--font-mono);
   font-size: 10.5px;
@@ -1192,16 +1224,142 @@ a {
   pointer-events: none;
 }
 
+.preview-frame:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 5px;
+}
+
+.preview-frame.is-zoomed {
+  cursor: grab;
+  touch-action: none;
+}
+
+.preview-frame.is-panning {
+  cursor: grabbing;
+}
+
+.preview-frame.is-zoomed canvas {
+  touch-action: none;
+}
+
 .preview-frame canvas {
   display: block;
   width: 100%;
   height: 100%;
+  transform-origin: center center;
+  user-select: none;
+  will-change: transform;
 }
 
 .stage__footer {
   position: relative;
   z-index: 3;
   padding: 8px 0 0;
+}
+
+.stage__toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+  margin-bottom: 8px;
+  padding: 0 2px;
+}
+
+.zoom-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 36px;
+  flex-shrink: 0;
+  padding: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+  background: rgba(12, 15, 21, 0.52);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 8px 24px rgba(0, 0, 0, 0.22);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+}
+
+.zoom-btn {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  color: var(--text-2);
+  transition: background-color 0.2s, color 0.2s, opacity 0.2s;
+}
+
+.zoom-btn:hover:not(:disabled),
+.zoom-fit:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.zoom-btn:disabled {
+  opacity: 0.34;
+  cursor: not-allowed;
+}
+
+.zoom-btn svg,
+.zoom-fit svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.zoom-value {
+  min-width: 46px;
+  padding: 0 4px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  color: var(--text);
+  text-align: center;
+}
+
+.zoom-divider {
+  width: 1px;
+  height: 14px;
+  flex-shrink: 0;
+  margin: 0 3px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.zoom-fit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-2);
+  white-space: nowrap;
+  transition: background-color 0.2s, color 0.2s;
+}
+
+.stage__hint {
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  line-height: 1.4;
+  letter-spacing: 0.03em;
+  color: var(--text-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .token-strip {
@@ -1299,7 +1457,7 @@ a {
   min-height: 49px;
   padding: 6px 8px;
   border: 1px solid rgba(255, 255, 255, 0.065);
-  border-radius: 14px;
+  border-radius: var(--radius-nested);
   background: rgba(255, 255, 255, 0.028);
   text-align: left;
   transition:
@@ -1421,8 +1579,8 @@ a {
 
 .size-options {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 3px;
   padding: 4px;
   border: 1px solid rgba(255, 255, 255, 0.055);
   border-radius: 13px;
@@ -1431,9 +1589,9 @@ a {
 
 .size-option {
   height: 30px;
-  border-radius: 9px;
+  border-radius: 8px;
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 500;
   color: var(--text-2);
   transition: background-color 0.2s, color 0.2s, box-shadow 0.2s;
@@ -1498,7 +1656,7 @@ a {
   margin-top: 10px;
   padding: 8px 10px;
   border: 1px solid rgba(255, 255, 255, 0.05);
-  border-radius: 16px;
+  border-radius: var(--radius-nested);
   background: rgba(0, 0, 0, 0.15);
 }
 
@@ -1603,6 +1761,11 @@ a {
   border-color: rgba(255, 255, 255, 0.08);
 }
 
+/* 关闭按钮嵌入 22px 圆角浮层：d = 1 + 16 = 17 → 0.5R = 11px */
+.picker__head .icon-btn {
+  border-radius: 11px;
+}
+
 .icon-btn svg {
   width: 16px;
   height: 16px;
@@ -1633,7 +1796,7 @@ a {
 
 .picker__mode button {
   height: 30px;
-  border-radius: 9px;
+  border-radius: 7px;
   font-size: 11.5px;
   font-weight: 600;
   color: var(--text-2);
@@ -2053,6 +2216,10 @@ a {
     overflow: visible;
   }
 
+  .panel__scrollbar {
+    display: none;
+  }
+
   .stage {
     grid-area: stage;
     height: calc(100vh - 96px);
@@ -2089,6 +2256,15 @@ a {
    响应式：窄屏（单栏）
    -------------------------------------------------------------------------- */
 @media (max-width: 860px) {
+  :root {
+    /* 面板 R 降为 24px；d = 1 + 16 = 17，落入中间区间 → r = 0.5R = 12px */
+    --radius-nested: 12px;
+    --radius-card: 12px;
+    --radius-control: 12px;
+    --radius-swatch: 6px;
+    --radius-badge: 6px;
+  }
+
   .topbar {
     height: 62px;
     padding: 0 14px;
@@ -2176,6 +2352,14 @@ a {
       0 0 0 1px rgba(255, 255, 255, 0.1);
   }
 
+  .stage__toolbar {
+    padding: 0;
+  }
+
+  .stage__hint {
+    display: none;
+  }
+
   .stage__orbit--outer {
     width: min(90vw, 432px);
     animation: none;
@@ -2254,6 +2438,11 @@ a {
     overflow-y: auto;
     border-radius: 24px;
     animation: sheet-in 0.28s var(--ease) both;
+  }
+
+  /* 底部抽屉 R=24px、内间距 16px：d=17 → r=0.5R=12px */
+  .picker-popover[data-sheet="true"] .picker__head .icon-btn {
+    border-radius: 12px;
   }
 
   .sv-plane {

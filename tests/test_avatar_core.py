@@ -119,6 +119,34 @@ def test_blur_scales_with_output_size():
     assert core.render_avatar({"size": 512, "blur": 10}).size == (512, 512)
 
 
+@pytest.mark.parametrize("size", [128, 256, 512, 1024, 2048, 4096])
+def test_ui_size_options_render_at_requested_dimensions(size):
+    image = core.render_avatar({"size": size})
+    assert image.size == (size, size)
+
+
+def test_smallest_size_keeps_layers_and_antialiases_hairline():
+    config = {
+        "background": "#112233",
+        "base": "#102030",
+        "ring": "#AA00BB",
+        "line": "#00CC88",
+        "center": "#FFEEDD",
+        "size": 128,
+    }
+    arr = render_array(config)
+    # 圆心仍为中心圆底，圆外仍为画布背景；粗环在 128 下仍保留纯色像素。
+    assert tuple(arr[0, 0, :3]) == core.hex_to_rgb("#112233")
+    assert tuple(arr[64, 64, :3]) == core.hex_to_rgb("#FFEEDD")
+    colors = {tuple(int(v) for v in pixel) for pixel in arr[..., :3].reshape(-1, 3)}
+    assert core.hex_to_rgb("#AA00BB") in colors
+    # 4px 细线缩到 128 只有 0.5px，会参与解析抗锯齿混色。
+    without_line = render_array({**config, "line": config["base"]})
+    assert not np.array_equal(arr, without_line)
+    line_band = np.argwhere(np.any(arr[..., :3] != without_line[..., :3], axis=-1))
+    assert len(line_band) > 150
+
+
 def test_preset_helper_and_default_config():
     cfg = core.preset_to_config("ink-navy")
     assert cfg["base"] == "#05132E"
@@ -141,7 +169,7 @@ def test_preset_helper_and_default_config():
         ({"blur": -1}, "blur"),
         ({"blur": 33}, "blur"),
         ({"blur": float("nan")}, "blur"),
-        ({"size": 128}, "size"),
+        ({"size": 64}, "size"),
         ({"size": 5000}, "size"),
         ({"size": 1024.5}, "size"),
         ({"size": True}, "size"),
@@ -169,7 +197,8 @@ def test_client_config_exposes_presets_and_geometry():
     assert len(data["presets"]) == 10
     assert data["default"]["base"] == "#05132E"
     assert data["geometry"]["R_EDGE"] == core.R_EDGE
-    assert data["limits"]["sizeOptions"] == [512, 1024, 2048, 4096]
+    assert data["limits"]["sizeOptions"] == [128, 256, 512, 1024, 2048, 4096]
+    assert data["limits"]["sizeMin"] == 128
     # 返回的是副本，外部修改不会污染模块内部表
     data["presets"][0]["colors"]["base"] = "#000000"
     assert core.PRESETS[0]["colors"]["base"] == "#05132E"

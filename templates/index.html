@@ -41,6 +41,15 @@
       <rect x="9" y="9" width="11" height="11" rx="2.5"/>
       <path d="M5.5 15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v.5"/>
     </symbol>
+    <symbol id="icon-plus" viewBox="0 0 24 24">
+      <path d="M12 5v14M5 12h14"/>
+    </symbol>
+    <symbol id="icon-minus" viewBox="0 0 24 24">
+      <path d="M5 12h14"/>
+    </symbol>
+    <symbol id="icon-fit" viewBox="0 0 24 24">
+      <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>
+    </symbol>
   </svg>
 
   <!-- 动态环境光：颜色跟随当前图层配色 -->
@@ -86,6 +95,7 @@
 
     <!-- 左栏：调色台 -->
     <aside class="panel panel--controls" aria-label="调色台">
+      <div class="panel__scrollbar" aria-hidden="true"><span class="panel__scrollbar__thumb"></span></div>
       <div class="panel__scroll" id="controlsScroll">
 
         <section class="panel-section">
@@ -168,18 +178,36 @@
         <div class="stage__orbit stage__orbit--outer" aria-hidden="true"></div>
         <div class="stage__orbit stage__orbit--inner" aria-hidden="true"></div>
         <div class="stage__halo" aria-hidden="true"></div>
-        <div class="preview-frame" id="previewFrame">
+        <div class="preview-frame" id="previewFrame" tabindex="0" role="group" aria-label="头像实时预览，滚轮缩放，放大后可拖动平移" aria-describedby="previewHint">
           <canvas id="avatarCanvas" width="1024" height="1024" role="img" aria-label="群头像打底实时预览"></canvas>
         </div>
       </div>
 
       <div class="stage__footer">
+        <div class="stage__toolbar">
+          <div class="zoom-controls" role="group" aria-label="预览缩放">
+            <button class="zoom-btn" id="zoomOutBtn" type="button" aria-label="缩小预览" title="缩小（−）" disabled>
+              <svg aria-hidden="true"><use href="#icon-minus"></use></svg>
+            </button>
+            <output class="zoom-value" id="zoomValue" for="zoomOutBtn zoomInBtn" aria-label="当前缩放">100%</output>
+            <button class="zoom-btn" id="zoomInBtn" type="button" aria-label="放大预览" title="放大（+）">
+              <svg aria-hidden="true"><use href="#icon-plus"></use></svg>
+            </button>
+            <span class="zoom-divider" aria-hidden="true"></span>
+            <button class="zoom-fit" id="zoomFitBtn" type="button" aria-label="适应窗口，恢复 100%" title="恢复适应（0）">
+              <svg aria-hidden="true"><use href="#icon-fit"></use></svg>
+              <span>适应</span>
+            </button>
+          </div>
+          <span class="stage__hint" id="previewHint">滚轮缩放 · 放大后拖动平移</span>
+        </div>
         <div class="token-strip" id="tokenStrip" aria-label="当前五个图层的配色"></div>
       </div>
     </section>
 
     <!-- 右栏：预设与导出 -->
     <aside class="panel panel--side" aria-label="预设与导出">
+      <div class="panel__scrollbar" aria-hidden="true"><span class="panel__scrollbar__thumb"></span></div>
       <div class="panel__scroll">
 
         <section class="panel-section">

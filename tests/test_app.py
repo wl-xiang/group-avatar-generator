@@ -31,6 +31,11 @@ def test_index_renders_workspace(client):
     assert 'id="avatarCanvas"' in html
     assert 'id="colorPicker"' in html
     assert 'id="glassBlurRange"' in html
+    assert 'id="previewFrame"' in html
+    assert 'id="zoomOutBtn"' in html
+    assert 'id="zoomInBtn"' in html
+    assert 'id="zoomFitBtn"' in html
+    assert 'class="panel__scrollbar"' in html
     assert "app-config" in html
     assert "static/js/app.js" in html
 
@@ -83,10 +88,20 @@ def test_render_transparent_png(client):
     assert arr[256, 256, 3] == 255
 
 
+@pytest.mark.parametrize("size", [128, 256])
+def test_render_small_sizes(client, size):
+    response = client.post("/api/render", json={"size": size, "transparent": False})
+    assert response.status_code == 200
+    image = Image.open(io.BytesIO(response.data))
+    assert image.size == (size, size)
+    assert f"huan-ke-avatar-{size}.png" in response.headers["Content-Disposition"]
+
+
 @pytest.mark.parametrize(
     "body",
     [
         {"base": "#12"},
+        {"size": 64},
         {"size": 99999},
         {"blur": 100},
         {"transparent": "true"},

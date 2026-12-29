@@ -38,11 +38,11 @@ WHITE = (255, 255, 255)
 COLOR_KEYS = ("background", "base", "ring", "line", "center")
 CONFIG_KEYS = frozenset((*COLOR_KEYS, "transparent", "blur", "size"))
 
-SIZE_MIN = 256
+SIZE_MIN = 128
 SIZE_MAX = 4096
 BLUR_MIN = 0.0
 BLUR_MAX = 32.0
-SIZE_OPTIONS = (512, 1024, 2048, 4096)
+SIZE_OPTIONS = (128, 256, 512, 1024, 2048, 4096)
 GLASS_BLUR_DEFAULT = 18
 GLASS_BLUR_MAX = 32
 AVATAR_BLUR_UI_MAX = 28

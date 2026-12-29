@@ -19,6 +19,9 @@ const APP = JSON.parse(document.getElementById('app-config').textContent);
 const { presets, default: defaults, layers: LAYER_META, geometry, limits } = APP;
 const EXPORT_SIZES = limits.sizeOptions;
 const STORAGE_KEY = 'ring-atelier:state:v1';
+const VIEW_MIN_ZOOM = 1;
+const VIEW_MAX_ZOOM = 4;
+const VIEW_STEPS = [1, 1.25, 1.5, 2, 2.5, 3, 4];
 const QUICK_SWATCHES = [
   '#FFFFFF', '#0B0D12', '#F0C84A', '#EE6C16', '#703AB8', '#0B63F6',
   '#05132E', '#0F2E63', '#10B981', '#EF4444', '#EC4899', '#94A3B8',
@@ -32,6 +35,10 @@ const el = {
   brandMark: $('brandMark'),
   avatarCanvas: $('avatarCanvas'),
   previewFrame: $('previewFrame'),
+  zoomOutBtn: $('zoomOutBtn'),
+  zoomInBtn: $('zoomInBtn'),
+  zoomFitBtn: $('zoomFitBtn'),
+  zoomValue: $('zoomValue'),
   layerList: $('layerList'),
   transparentToggle: $('transparentToggle'),
   avatarBlurRange: $('avatarBlurRange'),
@@ -88,6 +95,12 @@ let pickerHsv = { h: 0, s: 0, v: 0 };
 let svDragging = false;
 let viewportRaf = 0;
 let exporting = false;
+
+// 预览视口缩放/平移仅影响查看，不写入头像配置与导出图。
+const view = { zoom: 1, panX: 0, panY: 0 };
+let panDrag = null;
+const scrollPanels = [];
+let scrollRaf = 0;
 
 /* --------------------------------------------------------------------------
    状态：默认值、校验与本地持久化
@@ -265,6 +278,259 @@ function drawPreviewNow() {
   const config = avatarConfig();
   drawAvatar(el.avatarCanvas, config, geometry);
   drawAvatar(el.brandMark, { ...config, blur: 0 }, geometry);
+}
+
+/* --------------------------------------------------------------------------
+   预览缩放与拖动（仅视口，不影响导出画布数据）
+   -------------------------------------------------------------------------- */
+function applyView() {
+  view.zoom = clamp(view.zoom, VIEW_MIN_ZOOM, VIEW_MAX_ZOOM);
+
+  const rect = el.previewFrame.getBoundingClientRect();
+  const limit = Math.max(0, (Math.min(rect.width, rect.height) * (view.zoom - 1)) / 2);
+  view.panX = clamp(view.panX, -limit, limit);
+  view.panY = clamp(view.panY, -limit, limit);
+
+  const zoomed = view.zoom > VIEW_MIN_ZOOM + 0.0005;
+  if (!zoomed) {
+    view.panX = 0;
+    view.panY = 0;
+  }
+
+  el.avatarCanvas.style.transform = zoomed
+    ? `translate3d(${view.panX.toFixed(2)}px, ${view.panY.toFixed(2)}px, 0) scale(${view.zoom.toFixed(4)})`
+    : '';
+  el.previewFrame.classList.toggle('is-zoomed', zoomed);
+  el.previewFrame.classList.toggle('is-panning', Boolean(panDrag));
+
+  const percent = Math.round(view.zoom * 100);
+  el.zoomValue.textContent = `${percent}%`;
+  el.zoomOutBtn.disabled = view.zoom <= VIEW_MIN_ZOOM + 0.0005;
+  el.zoomInBtn.disabled = view.zoom >= VIEW_MAX_ZOOM - 0.0005;
+  el.previewFrame.setAttribute(
+    'aria-label',
+    `头像实时预览，当前缩放 ${percent}%，滚轮缩放${zoomed ? '，按住拖动平移' : '，放大后可拖动平移'}`,
+  );
+}
+
+function setZoom(nextZoom, anchorEvent = null) {
+  const oldZoom = view.zoom;
+  const target = clamp(nextZoom, VIEW_MIN_ZOOM, VIEW_MAX_ZOOM);
+  if (Math.abs(target - oldZoom) < 0.0005) return;
+
+  // 滚轮缩放时以指针为锚点，保持指针下的内容不动。
+  if (anchorEvent && oldZoom > 0) {
+    const rect = el.previewFrame.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      const centerX = rect.left + rect.width / 2;
+      const centerY = rect.top + rect.height / 2;
+      const dx = anchorEvent.clientX - centerX - view.panX;
+      const dy = anchorEvent.clientY - centerY - view.panY;
+      const ratio = target / oldZoom;
+      view.panX += dx * (1 - ratio);
+      view.panY += dy * (1 - ratio);
+    }
+  }
+
+  view.zoom = target;
+  applyView();
+}
+
+function stepZoom(direction) {
+  const epsilon = 0.001;
+  let target;
+  if (direction > 0) {
+    target = VIEW_STEPS.find((step) => step > view.zoom + epsilon) ?? VIEW_MAX_ZOOM;
+  } else {
+    target = [...VIEW_STEPS].reverse().find((step) => step < view.zoom - epsilon) ?? VIEW_MIN_ZOOM;
+  }
+  setZoom(target);
+}
+
+function resetView() {
+  panDrag = null;
+  view.zoom = VIEW_MIN_ZOOM;
+  view.panX = 0;
+  view.panY = 0;
+  applyView();
+}
+
+function bindPreviewEvents() {
+  el.zoomOutBtn.addEventListener('click', () => stepZoom(-1));
+  el.zoomInBtn.addEventListener('click', () => stepZoom(1));
+  el.zoomFitBtn.addEventListener('click', resetView);
+
+  el.previewFrame.addEventListener('wheel', (event) => {
+    if (!event.deltaY) return;
+    event.preventDefault();
+    let delta = event.deltaY;
+    if (event.deltaMode === 1) delta *= 16;
+    else if (event.deltaMode === 2) delta *= 320;
+    delta = clamp(delta, -240, 240);
+    const factor = Math.exp(-delta * 0.0018);
+    setZoom(view.zoom * factor, event);
+  }, { passive: false });
+
+  el.previewFrame.addEventListener('pointerdown', (event) => {
+    if (view.zoom <= VIEW_MIN_ZOOM + 0.0005) return;
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+
+    panDrag = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: view.panX,
+      originY: view.panY,
+    };
+    el.previewFrame.focus({ preventScroll: true });
+    try {
+      el.previewFrame.setPointerCapture(event.pointerId);
+    } catch (error) {
+      /* 合成事件或旧浏览器不支持捕获时，仍可依靠普通 pointermove。 */
+    }
+    applyView();
+    event.preventDefault();
+  });
+
+  el.previewFrame.addEventListener('pointermove', (event) => {
+    if (!panDrag || event.pointerId !== panDrag.pointerId) return;
+    view.panX = panDrag.originX + (event.clientX - panDrag.startX);
+    view.panY = panDrag.originY + (event.clientY - panDrag.startY);
+    applyView();
+  });
+
+  const endPan = (event) => {
+    if (!panDrag || (event && event.pointerId !== panDrag.pointerId)) return;
+    const pointerId = panDrag.pointerId;
+    panDrag = null;
+    try {
+      el.previewFrame.releasePointerCapture(pointerId);
+    } catch (error) {
+      /* 已释放时忽略。 */
+    }
+    applyView();
+  };
+
+  el.previewFrame.addEventListener('pointerup', endPan);
+  el.previewFrame.addEventListener('pointercancel', endPan);
+  window.addEventListener('pointerup', endPan);
+  window.addEventListener('pointercancel', endPan);
+  el.previewFrame.addEventListener('lostpointercapture', () => {
+    if (!panDrag) return;
+    panDrag = null;
+    applyView();
+  });
+
+  el.previewFrame.addEventListener('keydown', (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    let handled = true;
+    switch (event.key) {
+      case '+':
+      case '=':
+        stepZoom(1);
+        break;
+      case '-':
+      case '_':
+        stepZoom(-1);
+        break;
+      case '0':
+      case 'Home':
+        resetView();
+        break;
+      case 'ArrowLeft':
+        view.panX -= 28;
+        applyView();
+        break;
+      case 'ArrowRight':
+        view.panX += 28;
+        applyView();
+        break;
+      case 'ArrowUp':
+        view.panY -= 28;
+        applyView();
+        break;
+      case 'ArrowDown':
+        view.panY += 28;
+        applyView();
+        break;
+      default:
+        handled = false;
+    }
+    if (handled) event.preventDefault();
+  });
+
+  window.addEventListener('resize', () => {
+    applyView();
+    scheduleScrollbars();
+  });
+}
+
+/* --------------------------------------------------------------------------
+   侧栏自绘滚动指示器：避开面板圆角，不占内容宽度
+   -------------------------------------------------------------------------- */
+function computeScrollbar(entry) {
+  const { panel, scroller, rail, thumb } = entry;
+  const overflowY = window.getComputedStyle(scroller).overflowY;
+  const scrollable = overflowY === 'auto' && scroller.scrollHeight > scroller.clientHeight + 1;
+  panel.classList.toggle('is-scrollable', scrollable);
+
+  if (!scrollable) {
+    panel.classList.remove('is-scrolling');
+    return;
+  }
+
+  const track = rail.clientHeight;
+  if (track <= 0) return;
+
+  const viewport = scroller.clientHeight;
+  const content = scroller.scrollHeight;
+  const thumbHeight = Math.max(30, Math.min(track, (track * viewport) / content));
+  const travel = Math.max(0, track - thumbHeight);
+  const maxScroll = Math.max(1, content - viewport);
+  const offset = clamp(scroller.scrollTop / maxScroll, 0, 1) * travel;
+
+  thumb.style.height = `${thumbHeight.toFixed(1)}px`;
+  thumb.style.transform = `translate3d(0, ${offset.toFixed(1)}px, 0)`;
+}
+
+function updateScrollbars() {
+  scrollRaf = 0;
+  scrollPanels.forEach(computeScrollbar);
+}
+
+function scheduleScrollbars() {
+  if (scrollRaf) return;
+  scrollRaf = window.requestAnimationFrame(updateScrollbars);
+}
+
+function initScrollbars() {
+  document.querySelectorAll('.panel').forEach((panel) => {
+    const scroller = panel.querySelector('.panel__scroll');
+    const rail = panel.querySelector('.panel__scrollbar');
+    const thumb = rail ? rail.querySelector('.panel__scrollbar__thumb') : null;
+    if (!scroller || !rail || !thumb) return;
+
+    const entry = { panel, scroller, rail, thumb, scrollTimer: 0 };
+    scrollPanels.push(entry);
+
+    scroller.addEventListener('scroll', () => {
+      computeScrollbar(entry);
+      panel.classList.add('is-scrolling');
+      window.clearTimeout(entry.scrollTimer);
+      entry.scrollTimer = window.setTimeout(() => panel.classList.remove('is-scrolling'), 900);
+    }, { passive: true });
+
+    if ('ResizeObserver' in window) {
+      const observer = new ResizeObserver(scheduleScrollbars);
+      observer.observe(scroller);
+      observer.observe(panel);
+    }
+  });
+
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(scheduleScrollbars).catch(() => {});
+  }
+  updateScrollbars();
 }
 
 /* --------------------------------------------------------------------------
@@ -781,6 +1047,7 @@ function resetToDefault() {
   closePicker();
   state = createDefaultState();
   applyState({ persist: true });
+  resetView();
   showToast('已恢复初始预设与清晰效果');
 }
 
@@ -918,6 +1185,7 @@ function showToast(message, type = 'success') {
    -------------------------------------------------------------------------- */
 function bindEvents() {
   bindPickerEvents();
+  bindPreviewEvents();
 
   el.transparentToggle.addEventListener('click', () => {
     state.transparent = !state.transparent;
@@ -976,10 +1244,13 @@ function init() {
   renderPresetGrid();
   renderSizeOptions();
   renderQuickSwatches();
+  initScrollbars();
   bindEvents();
 
   applyState({ persist: false });
+  resetView();
   drawPreviewNow();
+  scheduleScrollbars();
 }
 
 init();
