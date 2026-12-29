@@ -49,6 +49,8 @@ def test_index_renders_workspace(client):
     assert 'id="dotDensityRow"' in html
     assert 'id="dotDensityRange"' in html
     assert 'id="dotDensityValue"' in html
+    assert "六个图层彼此独立" in html
+    assert "圆点虚线可单独调色" in html
     assert 'id="blurStartRange"' in html
     assert 'id="blurStartValue"' in html
     assert 'id="pickerModeGradient"' in html
@@ -171,6 +173,50 @@ def test_render_accepts_gradient_options(client):
     assert not np.array_equal(np.asarray(image), np.asarray(other))
 
 
+def test_render_accepts_independent_dot_color_and_gradient(client):
+    base_payload = {
+        "size": 256,
+        "showLine": True,
+        "showDot": True,
+        "line": "#F0C84A",
+        "dot": "#22D3EE",
+    }
+    response = client.post("/api/render", json=base_payload)
+    assert response.status_code == 200
+    image = np.asarray(Image.open(io.BytesIO(response.data)).convert("RGBA"))
+    assert np.array_equal(image, np.asarray(core.render_avatar(base_payload)))
+
+    # 单独修改圆点颜色或只给圆点开启渐变，导出结果都应变化。
+    recolored = np.asarray(core.render_avatar({**base_payload, "dot": "#FF44AA"}))
+    assert not np.array_equal(image, recolored)
+    graded_payload = {
+        **base_payload,
+        "gradients": {"dot": {"enabled": True, "color2": "#2200FF", "pattern": "stripes", "angle": 60}},
+    }
+    graded_response = client.post("/api/render", json=graded_payload)
+    assert graded_response.status_code == 200
+    graded = np.asarray(Image.open(io.BytesIO(graded_response.data)).convert("RGBA"))
+    assert np.array_equal(graded, np.asarray(core.render_avatar(graded_payload)))
+    assert not np.array_equal(image, graded)
+
+    # 旧请求只传 line 与 gradients.line 时，圆点仍跟随细衬线颜色和渐变。
+    legacy = {
+        "size": 256,
+        "showLine": True,
+        "showDot": True,
+        "line": "#00CC88",
+        "gradients": {"line": {"enabled": True, "color2": "#FF0088", "pattern": "conic", "angle": 90}},
+    }
+    legacy_response = client.post("/api/render", json=legacy)
+    assert legacy_response.status_code == 200
+    legacy_arr = np.asarray(Image.open(io.BytesIO(legacy_response.data)).convert("RGBA"))
+    expected = np.asarray(core.render_avatar({**legacy, "dot": "#00CC88", "gradients": {
+        **legacy["gradients"],
+        "dot": {**legacy["gradients"]["line"]},
+    }}))
+    assert np.array_equal(legacy_arr, expected)
+
+
 def test_render_transparent_png(client):
     response = client.post("/api/render", json={"size": 512, "transparent": True})
     assert response.status_code == 200
@@ -193,6 +239,7 @@ def test_render_small_sizes(client, size):
     "body",
     [
         {"base": "#12"},
+        {"dot": "red"},
         {"size": 64},
         {"size": 99999},
         {"blur": 100},
@@ -207,6 +254,7 @@ def test_render_small_sizes(client, size):
         {"gradients": {"base": {"angle": 361}}},
         {"gradients": {"base": {"focusX": -0.1}}},
         {"gradients": {"base": {"color2": "red"}}},
+        {"gradients": {"dot": {"enabled": "yes"}}},
         {"transparent": "true"},
         {"unknown": 1},
     ],

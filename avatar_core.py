@@ -1,20 +1,21 @@
 """群头像圆形打底的渲染核心。
 
 几何、配色表与解析覆盖率算法均来自 ``generate_demo.py``，在此基础上把
-原先写死的三层配色拆成五个可独立设置的图层，并增加可选的圆内高斯柔焦：
+原先写死的三层配色拆成六个可独立设置的图层，并增加可选的圆内高斯柔焦：
 
 * 画布背景（圆外区域，默认透明）
 * 圆底（R 504 的整圆底色，同时构成最外细边与粗环之间的窄带）
 * 粗环（R 478–500）
 * 细衬线（外圈原位 R 462–466，可用开关显示/隐藏）
-* 圆点虚线（与细衬线同色，可独立开关；与细衬线同时显示时位于内圈
+* 圆点虚线（独立配色，可独立开关；与细衬线同时显示时位于内圈
   R 452 中心线，仅它显示时自动外撑到原细衬线位 R 464 中心线）
 * 中心圆底（r < 462，留给 Logo）
 
 每个图层除单色外还支持独立的双色渐变（线性 / 径向 / 锥形 / 斜纹），
 可配置渐变方向角与高亮位置；默认全部关闭。
-细衬线与圆点虚线支持对调内外位置；当五个图层取默认值（单色）、且柔焦为 0 时，
-圆内像素与原脚本逐像素一致。
+细衬线与圆点虚线支持对调内外位置；当六个图层取默认值（单色）、且柔焦为 0 时，
+圆内像素与原脚本逐像素一致。为了兼容旧配置，省略 ``dot`` 时圆点沿用 ``line``
+的颜色；省略 ``gradients.dot`` 而提供 ``gradients.line`` 时圆点沿用细衬线渐变。
 """
 from __future__ import annotations
 
@@ -40,7 +41,7 @@ R_GOLD_IN = 462.0   # 细衬线内沿
 BLACK = (0, 0, 0)
 WHITE = (255, 255, 255)
 
-COLOR_KEYS = ("background", "base", "ring", "line", "center")
+COLOR_KEYS = ("background", "base", "ring", "line", "dot", "center")
 BOOLEAN_KEYS = ("transparent", "showLine", "showDot", "swapOrnaments")
 INT_KEYS = ("dotCount",)
 NUMBER_KEYS = ("blur", "blurStart")
@@ -104,7 +105,7 @@ GEOMETRY = {
 }
 
 # ---------------------------------------------------------------------------
-# 2. 预设：沿用 generate_demo.py 的 STYLES，拆成五个图层色
+# 2. 预设：沿用 generate_demo.py 的 STYLES，拆成六个图层色（圆点默认与细衬线同色）
 # ---------------------------------------------------------------------------
 def _default_gradients(colors: Mapping[str, str]) -> dict[str, dict[str, Any]]:
     """每个图层默认关闭渐变；辅色先回落到该图层主色，避免空值。"""
@@ -127,6 +128,7 @@ def _solid_preset(pid, name, base, ring, line, *, bg="#000000", tag=""):
         "base": base,
         "ring": ring,
         "line": line,
+        "dot": line,
         "center": base,
     }
     return {
@@ -169,7 +171,8 @@ LAYERS = [
     {"key": "background", "name": "画布背景", "en": "CANVAS", "desc": "圆外区域，可设为透明"},
     {"key": "base", "name": "圆底", "en": "BASE", "desc": "外沿细边与环间留白"},
     {"key": "ring", "name": "粗环", "en": "OUTER RING", "desc": "22px 主视觉粗环"},
-    {"key": "line", "name": "细衬线", "en": "HAIRLINE", "desc": "细衬线与圆点虚线共用色"},
+    {"key": "line", "name": "细衬线", "en": "HAIRLINE", "desc": "4px 细实线，可独立配色"},
+    {"key": "dot", "name": "圆点虚线", "en": "DOT RING", "desc": "沿圆周排布的圆点，独立配色"},
     {"key": "center", "name": "中心圆底", "en": "CORE", "desc": "留给 Logo 的大面积底色"},
 ]
 
@@ -281,11 +284,25 @@ def normalize_config(raw: Mapping[str, Any] | None = None) -> dict[str, Any]:
     cfg: dict[str, Any] = copy.deepcopy(DEFAULT_CONFIG)
 
     for key in COLOR_KEYS:
-        if key in raw:
+        if key != "dot" and key in raw:
             cfg[key] = normalize_hex(raw[key], key)
+
+    if "dot" in raw:
+        cfg["dot"] = normalize_hex(raw["dot"], "dot")
+    else:
+        # 旧配置没有 dot 字段：圆点沿用细衬线颜色，保持原有渲染结果。
+        cfg["dot"] = cfg["line"]
 
     if "gradients" in raw:
         cfg["gradients"] = _normalize_gradients(raw["gradients"], DEFAULT_CONFIG["gradients"])
+        raw_grads = raw["gradients"]
+        if "dot" not in raw_grads and "line" in raw_grads and "dot" not in raw:
+            # 旧请求只给了细衬线渐变：圆点原本跟随细衬线，迁移为圆点也使用同一渐变。
+            cfg["gradients"]["dot"] = copy.deepcopy(cfg["gradients"]["line"])
+        elif "dot" not in raw_grads or "color2" not in raw_grads["dot"]:
+            cfg["gradients"]["dot"]["color2"] = cfg["dot"]
+    else:
+        cfg["gradients"]["dot"]["color2"] = cfg["dot"]
 
     for key in BOOLEAN_KEYS:
         if key in raw:
@@ -476,7 +493,7 @@ def _draw_dot_ring(
     """沿半径 ``radius`` 的圆周绘制 ``count`` 个等距解析圆点（圆点虚线）。
 
     每个点按解析覆盖率叠到局部像素窗口，避免在 4096 尺寸下构造整张
-    临时覆盖率矩阵；颜色与细衬线一致，细衬线开启双色渐变时圆点同步渐变。
+    临时覆盖率矩阵；圆点使用独立的 ``dot`` 颜色与 ``gradients.dot`` 渐变。
     """
     dot_radius = DOT_DIAMETER / 2.0
     extent_px = (dot_radius + 0.5) * scale
@@ -528,6 +545,7 @@ def _layers_image(size: int, cfg: Mapping[str, Any]) -> tuple[np.ndarray, np.nda
     base = hex_to_rgb(cfg["base"])
     ring = hex_to_rgb(cfg["ring"])
     line = hex_to_rgb(cfg["line"])
+    dot_color = hex_to_rgb(cfg["dot"])
     center_rgb = hex_to_rgb(cfg["center"])
     gradients = cfg["gradients"]
 
@@ -539,7 +557,8 @@ def _layers_image(size: int, cfg: Mapping[str, Any]) -> tuple[np.ndarray, np.nda
     center_grad = gradient_of("center")
     ring_grad = gradient_of("ring")
     line_grad = gradient_of("line")
-    need_uv = any(g is not None for g in (base_grad, center_grad, ring_grad, line_grad))
+    dot_grad = gradient_of("dot")
+    need_uv = any(g is not None for g in (base_grad, center_grad, ring_grad, line_grad, dot_grad))
     if need_uv:
         u = (np.arange(size, dtype=dtype) + dtype(0.5)) / dtype(size)
         v = u
@@ -580,9 +599,10 @@ def _layers_image(size: int, cfg: Mapping[str, Any]) -> tuple[np.ndarray, np.nda
         else:
             _blend_inplace(img, line, cov)
     if slots["dot"] is not None:
+        dot_color2 = hex_to_rgb(dot_grad["color2"]) if dot_grad is not None else None
         _draw_dot_ring(
-            img, size, center, scale, slots["dot"], line, dtype, cfg["dotCount"],
-            gradient=line_grad, color2=line_color2, u=u, v=v,
+            img, size, center, scale, slots["dot"], dot_color, dtype, cfg["dotCount"],
+            gradient=dot_grad, color2=dot_color2, u=u, v=v,
         )
 
     alpha = disk_cover(r, R_EDGE)

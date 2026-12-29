@@ -1,4 +1,4 @@
-"""核心渲染测试：原脚本逐像素一致性、五层独立取色、透明通道与柔焦。"""
+"""核心渲染测试：原脚本逐像素一致性、六层独立取色、圆点独立配色、透明通道与柔焦。"""
 from __future__ import annotations
 
 import numpy as np
@@ -55,8 +55,11 @@ def test_each_layer_uses_its_own_colour():
         "base": "#102030",
         "ring": "#AA00BB",
         "line": "#00CC88",
+        "dot": "#FF44AA",
         "center": "#FFEEDD",
         "transparent": False,
+        "showLine": True,
+        "showDot": True,
         "size": 1024,
         "blur": 0,
     }
@@ -70,8 +73,86 @@ def test_each_layer_uses_its_own_colour():
     assert pixel_at_y(40) == core.hex_to_rgb("#102030")          # 粗环与细线之间的窄带（R≈471.5）
     assert pixel_at_y(23) == core.hex_to_rgb("#AA00BB")          # 粗环中部（R≈488.5）
     assert pixel_at_y(48) == core.hex_to_rgb("#00CC88")          # 细衬线中部（R≈463.5）
+    assert pixel_at_y(60) == core.hex_to_rgb("#FF44AA")          # 内圈圆点（R≈452，角度 90° 的圆点）
     assert pixel_at_y(512) == core.hex_to_rgb("#FFEEDD")         # 中心圆底
     assert arr[..., 3].min() == 255 and arr[..., 3].max() == 255
+
+
+def test_dot_color_defaults_to_line_color_for_legacy_configs():
+    cfg = core.normalize_config({"line": "#00cc88"})
+    assert cfg["dot"] == "#00CC88"
+    assert cfg["gradients"]["dot"]["color2"] == "#00CC88"
+
+    legacy = {"showLine": True, "showDot": True, "line": "#00CC88", "size": 512}
+    explicit = {**legacy, "dot": "#00CC88"}
+    assert np.array_equal(render_array(legacy), render_array(explicit))
+
+
+def test_dot_color_and_gradient_are_independent_from_hairline():
+    base = {
+        "size": 512,
+        "transparent": True,
+        "showLine": True,
+        "showDot": True,
+        "line": "#00CC88",
+        "dot": "#FF44AA",
+    }
+    solid = render_array(base)
+    swapped = render_array({**base, "line": "#FF44AA", "dot": "#00CC88"})
+    assert not np.array_equal(solid, swapped)
+
+    # 只改变圆点渐变的辅色，圆点变化而细衬线保持原色。
+    graded = render_array({
+        **base,
+        "gradients": {"dot": {"enabled": True, "color2": "#2200FF", "pattern": "linear", "angle": 90}},
+    })
+    assert not np.array_equal(solid, graded)
+    assert np.array_equal(solid[..., 3], graded[..., 3])
+
+    # 圆点主辅色相同等于单色。
+    same = render_array({
+        **base,
+        "gradients": {"dot": {"enabled": True, "color2": "#FF44AA", "pattern": "radial"}},
+    })
+    assert np.array_equal(solid, same)
+
+
+def test_legacy_line_gradient_also_colors_dots_when_dot_gradient_omitted():
+    legacy = {
+        "size": 512,
+        "showLine": True,
+        "showDot": True,
+        "line": "#F0C84A",
+        "gradients": {"line": {"enabled": True, "color2": "#FF00FF", "pattern": "conic", "angle": 60}},
+    }
+    migrated = {
+        **legacy,
+        "gradients": {
+            **legacy["gradients"],
+            "dot": {**legacy["gradients"]["line"]},
+        },
+    }
+    assert core.normalize_config(legacy)["gradients"]["dot"] == core.normalize_config(legacy)["gradients"]["line"]
+    assert np.array_equal(render_array(legacy), render_array(migrated))
+
+
+def test_explicit_dot_color_does_not_inherit_line_gradient_when_dot_gradient_omitted():
+    explicit = {
+        "size": 512,
+        "showLine": True,
+        "showDot": True,
+        "dot": "#22D3EE",
+        "line": "#F0C84A",
+        "gradients": {"line": {"enabled": True, "color2": "#FF00FF", "pattern": "conic", "angle": 60}},
+    }
+    cfg = core.normalize_config(explicit)
+    assert cfg["dot"] == "#22D3EE"
+    assert cfg["gradients"]["dot"]["enabled"] is False
+    assert cfg["gradients"]["dot"]["color2"] == "#22D3EE"
+    assert np.array_equal(render_array(explicit), render_array({
+        **explicit,
+        "gradients": {**explicit["gradients"], "dot": {"enabled": False}},
+    }))
 
 
 def test_transparent_canvas_has_alpha_and_keeps_edge_rgb():
@@ -300,6 +381,7 @@ def test_preset_helper_and_default_config():
     assert cfg["base"] == "#05132E"
     assert cfg["ring"] == "#FFFFFF"
     assert cfg["line"] == "#F0C84A"
+    assert cfg["dot"] == "#F0C84A"
     assert cfg["transparent"] is True
     assert cfg["showLine"] is True
     assert cfg["showDot"] is False
@@ -317,6 +399,8 @@ def test_preset_helper_and_default_config():
         ({"base": "navy"}, "base"),
         ({"base": "#12345"}, "base"),
         ({"base": 123}, "base"),
+        ({"dot": "cyan"}, "dot"),
+        ({"dot": "#12345"}, "dot"),
         ({"transparent": "yes"}, "transparent"),
         ({"showLine": "false"}, "showLine"),
         ({"showDot": 1}, "showDot"),
@@ -366,6 +450,7 @@ def test_invalid_config_is_rejected(payload, message_part):
 def test_partial_config_is_filled_with_defaults():
     cfg = core.normalize_config({"line": "#00ff00"})
     assert cfg["line"] == "#00FF00"
+    assert cfg["dot"] == "#00FF00"
     assert cfg["base"] == core.DEFAULT_CONFIG["base"]
     assert cfg["transparent"] is True
     assert cfg["showLine"] is True
@@ -407,6 +492,8 @@ def test_client_config_exposes_presets_and_geometry():
     data = core.client_config()
     assert len(data["presets"]) == 10
     assert data["default"]["base"] == "#05132E"
+    assert data["default"]["dot"] == data["default"]["line"]
+    assert [layer["key"] for layer in data["layers"]] == ["background", "base", "ring", "line", "dot", "center"]
     assert data["default"]["transparent"] is True
     assert data["default"]["showLine"] is True
     assert data["default"]["showDot"] is False
@@ -492,7 +579,12 @@ def _band_sample(arr, canvas_angle_deg, size=512, radius=235):
 
 @pytest.mark.parametrize("layer", core.COLOR_KEYS)
 def test_each_layer_supports_two_color_gradient(layer):
-    solid_config = {"size": 512, "transparent": False if layer == "background" else True}
+    solid_config = {
+        "size": 512,
+        "transparent": False if layer == "background" else True,
+        "showLine": True,
+        "showDot": layer == "dot",
+    }
     solid = render_array(solid_config)
     gradient = render_array({
         **solid_config,
@@ -513,6 +605,7 @@ def test_gradient_with_same_primary_and_secondary_matches_solid():
             "base": {"enabled": True, "color2": "#05132E", "pattern": "linear"},
             "ring": {"enabled": True, "color2": "#FFFFFF", "pattern": "conic"},
             "line": {"enabled": True, "color2": "#F0C84A", "pattern": "stripes"},
+            "dot": {"enabled": True, "color2": "#F0C84A", "pattern": "linear"},
             "center": {"enabled": True, "color2": "#05132E", "pattern": "radial"},
         },
     })

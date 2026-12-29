@@ -174,12 +174,13 @@ function drawOrnaments(ctx, cx, cy, scale, config, geometry) {
   }
 
   if (slots.dot !== null) {
+    const dotPaint = getLayerPaint(ctx, 'dot', config, geometry, cx, cy, scale);
     const dotRadius = (geometry.DOT_DIAMETER / 2) * scale;
     const orbit = slots.dot * scale;
     const dotCount = Math.max(1, Math.round(Number(config.dotCount) || geometry.DOT_COUNT));
     for (let i = 0; i < dotCount; i += 1) {
       const angle = (i / dotCount) * TAU;
-      fillCircle(ctx, cx + Math.cos(angle) * orbit, cy + Math.sin(angle) * orbit, dotRadius, linePaint);
+      fillCircle(ctx, cx + Math.cos(angle) * orbit, cy + Math.sin(angle) * orbit, dotRadius, dotPaint);
     }
   }
 }
@@ -207,7 +208,7 @@ function getBlurLayerCanvas(width, height) {
 /**
  * 在 canvas 上绘制头像打底。
  * @param {HTMLCanvasElement} canvas 正方形画布（内部像素尺寸可任意）
- * @param {object} config 包含五个颜色、gradients、transparent、showLine、showDot、swapOrnaments、dotCount、blur、blurStart
+ * @param {object} config 包含六个颜色、gradients、transparent、showLine、showDot、swapOrnaments、dotCount、blur、blurStart
  * @param {object} geometry 来自后端 client_config.geometry
  */
 export function drawAvatar(canvas, config, geometry) {

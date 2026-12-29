@@ -109,7 +109,7 @@
               <h2>组件调色</h2>
             </div>
           </div>
-          <p class="section-desc">五个图层彼此独立，支持单色与双色渐变。点击任意图层，打开调色盘精细调色。</p>
+          <p class="section-desc">六个图层彼此独立，均支持单色与双色渐变；圆点虚线也可单独配色。点击任意图层，打开调色盘精细调色。</p>
 
           <div class="layer-list" id="layerList" role="group" aria-label="图层列表"></div>
 
@@ -117,7 +117,7 @@
             <div class="ornament-card__top">
               <div class="ornament-card__title">
                 <strong>内圈装饰</strong>
-                <span>与细衬线同色</span>
+                <span>圆点虚线可单独调色</span>
               </div>
               <button class="mini-btn" id="swapOrnamentsBtn" type="button" aria-pressed="false" disabled title="对调细衬线与圆点虚线的内外位置">
                 <svg aria-hidden="true"><use href="#icon-swap"></use></svg>
@@ -138,7 +138,7 @@
                 </button>
               </div>
               <div class="ornament-option">
-                <span class="ornament-glyph" aria-hidden="true">
+                <span class="ornament-glyph ornament-glyph--dot" aria-hidden="true">
                   <svg viewBox="0 0 24 24">
                     <circle cx="21" cy="12" r="1.5" fill="currentColor"/><circle cx="18.36" cy="18.36" r="1.5" fill="currentColor"/>
                     <circle cx="12" cy="21" r="1.5" fill="currentColor"/><circle cx="5.64" cy="18.36" r="1.5" fill="currentColor"/>
@@ -148,7 +148,7 @@
                 </span>
                 <span class="ornament-option__copy">
                   <strong>圆点虚线</strong>
-                  <small>微点虚线</small>
+                  <small>独立配色 · 可调渐变</small>
                 </span>
                 <button class="switch switch--sm" id="dotToggle" type="button" role="switch" aria-checked="false" aria-label="显示圆点虚线">
                   <span class="switch__thumb"></span>
@@ -265,7 +265,7 @@
           </div>
           <span class="stage__hint" id="previewHint">滚轮缩放 · 放大后拖动平移</span>
         </div>
-        <div class="token-strip" id="tokenStrip" aria-label="当前五个图层的配色"></div>
+        <div class="token-strip" id="tokenStrip" aria-label="当前六个图层的配色"></div>
       </div>
     </section>
 

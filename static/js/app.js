@@ -246,6 +246,7 @@ function createDefaultState() {
     base: defaults.base,
     ring: defaults.ring,
     line: defaults.line,
+    dot: defaults.dot,
     center: defaults.center,
     blur: defaults.blur,
     blurStart: defaults.blurStart,
@@ -272,16 +273,23 @@ function sanitizeState(raw) {
   const clean = createDefaultState();
   if (!raw || typeof raw !== 'object') return clean;
 
+  const rawHasDot = Boolean(normalizeHex(raw.dot));
   for (const key of LAYER_KEYS) {
     const hex = normalizeHex(raw[key]);
     if (hex) clean[key] = hex;
   }
+  // 旧版状态没有独立 dot 字段：圆点沿用细衬线颜色，保持原有外观。
+  if (!rawHasDot) clean.dot = clean.line;
   for (const key of ['transparent', 'showLine', 'showDot', 'swapOrnaments']) {
     if (typeof raw[key] === 'boolean') clean[key] = raw[key];
   }
   if (raw.gradients && typeof raw.gradients === 'object') {
     for (const key of LAYER_KEYS) {
       clean.gradients[key] = sanitizeGradientEntry(raw.gradients[key], clean[key]);
+    }
+    // 旧版只保存了细衬线渐变时，圆点原本跟随细衬线渐变，一并迁移。
+    if (!raw.gradients.dot && raw.gradients.line) {
+      clean.gradients.dot = sanitizeGradientEntry(raw.gradients.line, clean.dot);
     }
   }
 
@@ -347,6 +355,7 @@ function avatarConfig() {
     base: state.base,
     ring: state.ring,
     line: state.line,
+    dot: state.dot,
     center: state.center,
     blur: state.blur,
     blurStart: state.blurStart,
@@ -824,6 +833,7 @@ function applyState(options = {}) {
   root.style.setProperty('--line-rgb', rgbCsv(state.line));
   root.style.setProperty('--center-rgb', rgbCsv(state.center));
   root.style.setProperty('--ornament-color', state.line);
+  root.style.setProperty('--ornament-dot-color', state.dot);
 
   el.previewFrame.classList.toggle('is-transparent', state.transparent);
   el.transparentToggle.setAttribute('aria-checked', String(state.transparent));
@@ -1500,7 +1510,8 @@ function makeInspiredPalette() {
     const center = hslToHex(hue + 16, 28 + Math.random() * 34, 82 + Math.random() * 6);
     const ring = hslToHex(hue + offset, 58 + Math.random() * 24, 36 + Math.random() * 9);
     const line = hslToHex(hue + offset + 28, 55 + Math.random() * 26, 43 + Math.random() * 8);
-    return { background, base, ring, line, center };
+    const dot = hslToHex(hue + offset + 64, 58 + Math.random() * 24, 40 + Math.random() * 8);
+    return { background, base, ring, line, dot, center };
   }
 
   const saturation = 48 + Math.random() * 34;
@@ -1511,7 +1522,8 @@ function makeInspiredPalette() {
     ? hslToHex(hue, 10 + Math.random() * 16, 95 + Math.random() * 4)
     : '#FFFFFF';
   const line = hslToHex(hue + offset, 70 + Math.random() * 24, 61 + Math.random() * 7);
-  return { background, base, ring, line, center };
+  const dot = hslToHex(hue + offset + 58, 72 + Math.random() * 20, 61 + Math.random() * 6);
+  return { background, base, ring, line, dot, center };
 }
 
 function shufflePalette() {
