@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import io
 import json
+import re
+from html.parser import HTMLParser
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -10,6 +13,8 @@ from PIL import Image
 
 import avatar_core as core
 from app import MAX_REQUEST_BYTES, create_app
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture()
@@ -36,6 +41,14 @@ def test_index_renders_workspace(client):
     assert 'id="zoomInBtn"' in html
     assert 'id="zoomFitBtn"' in html
     assert 'class="panel__scrollbar"' in html
+    assert 'id="ornamentCard"' in html
+    assert 'id="lineToggle"' in html
+    assert 'id="dotToggle"' in html
+    assert 'id="swapOrnamentsBtn"' in html
+    assert 'id="ornamentOrder"' in html
+    assert 'id="transparentToggle"' in html
+    assert 'role="switch" aria-checked="true" aria-label="透明画布"' in html
+    assert 'id="formatLabel">PNG · RGBA<' in html
     assert "app-config" in html
     assert "static/js/app.js" in html
 
@@ -75,8 +88,23 @@ def test_render_default_config_without_body_fields(client):
     assert response.status_code == 200
     image = Image.open(io.BytesIO(response.data))
     assert image.size == (512, 512)
+    arr = np.asarray(image.convert("RGBA"))
+    assert arr[0, 0, 3] == 0          # 默认透明画布
+    assert arr[256, 256, 3] == 255
     expected = np.asarray(core.render_avatar({"size": 512}))
     assert np.array_equal(np.asarray(image), expected)
+
+
+def test_render_accepts_ornament_options(client):
+    payload = {"size": 256, "showLine": True, "showDot": True, "swapOrnaments": True}
+    response = client.post("/api/render", json=payload)
+    assert response.status_code == 200
+    image = Image.open(io.BytesIO(response.data)).convert("RGBA")
+    expected = core.render_avatar(payload)
+    assert np.array_equal(np.asarray(image), np.asarray(expected))
+    # 对调与默认顺序确实产生不同渲染结果。
+    default_order = core.render_avatar({**payload, "swapOrnaments": False})
+    assert not np.array_equal(np.asarray(expected), np.asarray(default_order))
 
 
 def test_render_transparent_png(client):
@@ -154,3 +182,60 @@ def test_security_headers_present(client):
     response = client.get("/")
     assert response.headers["X-Content-Type-Options"] == "nosniff"
     assert response.headers["X-Frame-Options"] == "SAMEORIGIN"
+    csp = response.headers["Content-Security-Policy"]
+    assert "default-src 'self'" in csp
+    assert "script-src 'self' 'unsafe-inline'" in csp
+    assert "style-src 'self' 'unsafe-inline'" in csp
+    assert "connect-src 'self'" in csp
+    assert "object-src 'none'" in csp
+    assert "*" not in csp
+    assert "https:" not in csp and "http:" not in csp
+
+
+class _AssetCollector(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.refs: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        for name, value in attrs:
+            if name in ("src", "href") and value:
+                self.refs.append(value)
+
+
+def test_offline_no_external_cdn_or_online_assets(client):
+    """页面、CSS、JS 与服务端都不应引用任何在线/CDN 资源。"""
+    response = client.get("/")
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    parser = _AssetCollector()
+    parser.feed(html)
+    assert parser.refs
+    assert not [ref for ref in parser.refs if re.match(r"^(?:https?:)?//", ref)]
+
+    local_assets = [ref for ref in parser.refs if ref.startswith("/static/")]
+    assert "/static/css/style.css" in local_assets
+    assert any(ref.endswith("/js/app.js") for ref in local_assets)
+    for asset in local_assets:
+        assert client.get(asset).status_code == 200
+
+    allowed_xml_ns = {"http://www.w3.org/2000/svg"}
+    for relative in (
+        "static/css/style.css",
+        "static/js/app.js",
+        "static/js/avatar.js",
+        "static/js/color.js",
+        "static/favicon.svg",
+    ):
+        text = (ROOT / relative).read_text(encoding="utf-8")
+        urls = set(re.findall(r"https?://[^\s\"'<>)]+", text))
+        assert urls <= allowed_xml_ns, f"{relative} 含外部资源：{sorted(urls - allowed_xml_ns)}"
+        assert "@import" not in text, f"{relative} 不应使用 @import"
+
+    css = (ROOT / "static/css/style.css").read_text(encoding="utf-8")
+    for raw_url in re.findall(r"url\(([^)]+)\)", css):
+        assert not re.match(r"^(?:https?:)?//", raw_url.strip(" \"'"))
+    for js_name in ("app.js", "avatar.js", "color.js"):
+        js = (ROOT / "static/js" / js_name).read_text(encoding="utf-8")
+        for target in re.findall(r"fetch\(\s*['\"]([^'\"]+)", js):
+            assert target.startswith("/"), f"{js_name} fetch 了外部地址：{target}"

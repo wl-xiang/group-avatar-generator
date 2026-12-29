@@ -18,7 +18,7 @@ import { drawAvatar } from './avatar.js';
 const APP = JSON.parse(document.getElementById('app-config').textContent);
 const { presets, default: defaults, layers: LAYER_META, geometry, limits } = APP;
 const EXPORT_SIZES = limits.sizeOptions;
-const STORAGE_KEY = 'ring-atelier:state:v1';
+const STORAGE_KEY = 'ring-atelier:state:v2';
 const VIEW_MIN_ZOOM = 1;
 const VIEW_MAX_ZOOM = 4;
 const VIEW_STEPS = [1, 1.25, 1.5, 2, 2.5, 3, 4];
@@ -41,6 +41,10 @@ const el = {
   zoomValue: $('zoomValue'),
   layerList: $('layerList'),
   transparentToggle: $('transparentToggle'),
+  lineToggle: $('lineToggle'),
+  dotToggle: $('dotToggle'),
+  swapOrnamentsBtn: $('swapOrnamentsBtn'),
+  ornamentOrder: $('ornamentOrder'),
   avatarBlurRange: $('avatarBlurRange'),
   avatarBlurValue: $('avatarBlurValue'),
   glassBlurRange: $('glassBlurRange'),
@@ -110,6 +114,9 @@ function createDefaultState() {
   return {
     background: defaults.background,
     transparent: defaults.transparent,
+    showLine: defaults.showLine,
+    showDot: defaults.showDot,
+    swapOrnaments: defaults.swapOrnaments,
     base: defaults.base,
     ring: defaults.ring,
     line: defaults.line,
@@ -122,7 +129,6 @@ function createDefaultState() {
 }
 
 function detectPreset(candidate) {
-  if (candidate.transparent) return 'custom';
   const matched = presets.find((preset) => Object.entries(preset.colors).every(
     ([key, value]) => value.toUpperCase() === String(candidate[key]).toUpperCase(),
   ));
@@ -137,7 +143,9 @@ function sanitizeState(raw) {
     const hex = normalizeHex(raw[key]);
     if (hex) clean[key] = hex;
   }
-  if (typeof raw.transparent === 'boolean') clean.transparent = raw.transparent;
+  for (const key of ['transparent', 'showLine', 'showDot', 'swapOrnaments']) {
+    if (typeof raw[key] === 'boolean') clean[key] = raw[key];
+  }
 
   if (typeof raw.blur === 'number' && Number.isFinite(raw.blur)) {
     clean.blur = Math.round(clamp(raw.blur, limits.blurMin, limits.avatarBlurUiMax));
@@ -187,12 +195,23 @@ function avatarConfig() {
   return {
     background: state.background,
     transparent: state.transparent,
+    showLine: state.showLine,
+    showDot: state.showDot,
+    swapOrnaments: state.swapOrnaments,
     base: state.base,
     ring: state.ring,
     line: state.line,
     center: state.center,
     blur: state.blur,
   };
+}
+
+function getOrnamentOrderText() {
+  const { showLine, showDot, swapOrnaments } = state;
+  if (!showLine && !showDot) return '两项均已隐藏';
+  if (!showLine) return '仅圆点虚线：外撑至原细衬线位';
+  if (!showDot) return '仅细衬线：位于外圈原位';
+  return swapOrnaments ? '外圈 圆点虚线 · 内圈 细衬线' : '外圈 细衬线 · 内圈 圆点虚线';
 }
 
 /* --------------------------------------------------------------------------
@@ -241,7 +260,14 @@ function renderPresetGrid() {
     const mini = card.querySelector('canvas');
     const preset = presets.find((item) => item.id === id);
     if (preset && mini) {
-      drawAvatar(mini, { ...preset.colors, transparent: false, blur: 0 }, geometry);
+      drawAvatar(mini, {
+        ...preset.colors,
+        transparent: false,
+        showLine: true,
+        showDot: false,
+        swapOrnaments: false,
+        blur: 0,
+      }, geometry);
     }
     presetNodes.set(id, card);
   });
@@ -625,9 +651,20 @@ function applyState(options = {}) {
   root.style.setProperty('--ring-rgb', rgbCsv(state.ring));
   root.style.setProperty('--line-rgb', rgbCsv(state.line));
   root.style.setProperty('--center-rgb', rgbCsv(state.center));
+  root.style.setProperty('--ornament-color', state.line);
 
   el.previewFrame.classList.toggle('is-transparent', state.transparent);
   el.transparentToggle.setAttribute('aria-checked', String(state.transparent));
+
+  el.lineToggle.setAttribute('aria-checked', String(state.showLine));
+  el.dotToggle.setAttribute('aria-checked', String(state.showDot));
+  const bothOrnaments = state.showLine && state.showDot;
+  el.swapOrnamentsBtn.disabled = !bothOrnaments;
+  el.swapOrnamentsBtn.setAttribute('aria-pressed', String(bothOrnaments && state.swapOrnaments));
+  el.swapOrnamentsBtn.title = bothOrnaments
+    ? '对调细衬线与圆点虚线的内外位置'
+    : '两项装饰均显示时可对调内外位置';
+  el.ornamentOrder.textContent = getOrnamentOrderText();
 
   updateLayerRows();
 
@@ -1003,7 +1040,7 @@ function bindPickerEvents() {
 function applyPreset(presetId) {
   const preset = presets.find((item) => item.id === presetId);
   if (!preset) return;
-  Object.assign(state, preset.colors, { transparent: false, preset: preset.id });
+  Object.assign(state, preset.colors, { preset: preset.id });
   applyState({ pickerSync: 'derive' });
 }
 
@@ -1038,7 +1075,7 @@ function makeInspiredPalette() {
 }
 
 function shufflePalette() {
-  Object.assign(state, makeInspiredPalette(), { transparent: false });
+  Object.assign(state, makeInspiredPalette());
   applyState({ pickerSync: 'derive' });
   showToast('已生成一组新的协调配色');
 }
@@ -1189,6 +1226,22 @@ function bindEvents() {
 
   el.transparentToggle.addEventListener('click', () => {
     state.transparent = !state.transparent;
+    applyState();
+  });
+
+  el.lineToggle.addEventListener('click', () => {
+    state.showLine = !state.showLine;
+    applyState();
+  });
+
+  el.dotToggle.addEventListener('click', () => {
+    state.showDot = !state.showDot;
+    applyState();
+  });
+
+  el.swapOrnamentsBtn.addEventListener('click', () => {
+    if (!(state.showLine && state.showDot)) return;
+    state.swapOrnaments = !state.swapOrnaments;
     applyState();
   });
 

@@ -35,9 +35,17 @@ def test_all_presets_match_original_script_pixel_for_pixel(preset, transparent):
     assert np.array_equal(ours, original)
 
 
-def test_default_1024_matches_original_script_exactly():
+def test_default_1024_matches_original_script_transparent():
+    # 默认配置：墨藏青、透明画布开启、细衬线显示、圆点虚线关闭、无柔焦。
+    original = np.asarray(generate_demo.render("墨藏青", 1024, True))
+    ours = render_array()
+    assert core.DEFAULT_CONFIG["transparent"] is True
+    assert np.array_equal(ours, original)
+
+
+def test_solid_1024_matches_original_script_explicitly():
     original = np.asarray(generate_demo.render("墨藏青", 1024, False))
-    ours = render_array()  # 默认配置：墨藏青、不透明、无柔焦
+    ours = render_array({"transparent": False})
     assert np.array_equal(ours, original)
 
 
@@ -132,6 +140,7 @@ def test_smallest_size_keeps_layers_and_antialiases_hairline():
         "ring": "#AA00BB",
         "line": "#00CC88",
         "center": "#FFEEDD",
+        "transparent": False,
         "size": 128,
     }
     arr = render_array(config)
@@ -147,12 +156,88 @@ def test_smallest_size_keeps_layers_and_antialiases_hairline():
     assert len(line_band) > 150
 
 
+def _ornament_counts(arr):
+    """统计半径 464 / 452 两个槽位带内与细线同色的精确像素数。"""
+    yy, xx = np.mgrid[0:1024, 0:1024]
+    radius = np.hypot(xx + 0.5 - 512, yy + 0.5 - 512)
+    line_rgb = np.array(core.hex_to_rgb("#00CC88"), dtype=np.uint8)
+    match = np.all(arr[..., :3] == line_rgb, axis=-1)
+    outer = int((match & (np.abs(radius - core.ORNAMENT_OUTER_MID) <= 3)).sum())
+    inner = int((match & (np.abs(radius - core.ORNAMENT_INNER_MID) <= 3)).sum())
+    return outer, inner
+
+
+def test_dot_circle_toggles_and_expands_to_hairline_slot_when_alone():
+    base_config = {
+        "background": "#112233",
+        "base": "#102030",
+        "ring": "#AA00BB",
+        "line": "#00CC88",
+        "center": "#FFEEDD",
+        "transparent": True,
+        "size": 1024,
+    }
+    line_only = render_array({**base_config, "showLine": True, "showDot": False})
+    dot_only = render_array({**base_config, "showLine": False, "showDot": True})
+    both = render_array({**base_config, "showLine": True, "showDot": True, "swapOrnaments": False})
+    both_swapped = render_array({**base_config, "showLine": True, "showDot": True, "swapOrnaments": True})
+    none = render_array({**base_config, "showLine": False, "showDot": False})
+
+    line_outer, line_inner = _ornament_counts(line_only)
+    dot_outer, dot_inner = _ornament_counts(dot_only)
+    both_outer, both_inner = _ornament_counts(both)
+    swapped_outer, swapped_inner = _ornament_counts(both_swapped)
+    none_outer, none_inner = _ornament_counts(none)
+
+    # 细衬线单独显示：占据外圈原位（R 464），内圈为空。
+    assert line_outer > 5000 and line_inner == 0
+    # 圆点单独显示：自动外撑到细衬线原外圈位（R 464），内圈没有残留。
+    assert dot_outer > 0 and dot_inner == 0
+    assert dot_outer < line_outer  # 圆点是离散点阵，不是整圈实线
+    # 两者同时显示：默认外圈细衬线 + 内圈圆点。
+    assert both_outer == line_outer and both_inner > 0
+    # 对调后：外圈变为圆点，内圈变为实线。
+    assert swapped_outer > 0 and swapped_outer < line_outer
+    assert swapped_inner > both_inner
+    # 两项都关闭：两个槽位都没有细线色像素。
+    assert none_outer == 0 and none_inner == 0
+
+
+def test_dot_ring_render_is_resolution_independent_and_blur_safe():
+    config = {
+        "background": "#112233",
+        "base": "#102030",
+        "ring": "#AA00BB",
+        "line": "#00CC88",
+        "center": "#FFEEDD",
+        "transparent": True,
+        "showLine": False,
+        "showDot": True,
+        "size": 512,
+    }
+    crisp = render_array(config)
+    soft = render_array({**config, "blur": 10})
+
+    # 512 下外圈槽位（1024 基准 R464 → 实际 R232）仍能看到圆点色。
+    yy, xx = np.mgrid[0:512, 0:512]
+    radius = np.hypot(xx + 0.5 - 256, yy + 0.5 - 256)
+    line_rgb = np.array(core.hex_to_rgb("#00CC88"), dtype=np.float64)
+    band = np.abs(radius - core.ORNAMENT_OUTER_MID / 2) <= 3
+    assert np.any(np.all(np.abs(crisp[..., :3] - line_rgb) <= 2, axis=-1) & band)
+    # 柔焦只改变圆内 RGB，不改变透明轮廓。
+    assert np.array_equal(crisp[..., 3], soft[..., 3])
+    assert not np.array_equal(crisp[..., :3], soft[..., :3])
+
+
 def test_preset_helper_and_default_config():
     cfg = core.preset_to_config("ink-navy")
     assert cfg["base"] == "#05132E"
     assert cfg["ring"] == "#FFFFFF"
     assert cfg["line"] == "#F0C84A"
-    assert cfg["transparent"] is False
+    assert cfg["transparent"] is True
+    assert cfg["showLine"] is True
+    assert cfg["showDot"] is False
+    assert cfg["swapOrnaments"] is False
     assert cfg["blur"] == 0
     with pytest.raises(core.ConfigError):
         core.preset_to_config("does-not-exist")
@@ -165,6 +250,9 @@ def test_preset_helper_and_default_config():
         ({"base": "#12345"}, "base"),
         ({"base": 123}, "base"),
         ({"transparent": "yes"}, "transparent"),
+        ({"showLine": "false"}, "showLine"),
+        ({"showDot": 1}, "showDot"),
+        ({"swapOrnaments": "true"}, "swapOrnaments"),
         ({"blur": True}, "blur"),
         ({"blur": -1}, "blur"),
         ({"blur": 33}, "blur"),
@@ -187,7 +275,10 @@ def test_partial_config_is_filled_with_defaults():
     cfg = core.normalize_config({"line": "#00ff00"})
     assert cfg["line"] == "#00FF00"
     assert cfg["base"] == core.DEFAULT_CONFIG["base"]
-    assert cfg["transparent"] is False
+    assert cfg["transparent"] is True
+    assert cfg["showLine"] is True
+    assert cfg["showDot"] is False
+    assert cfg["swapOrnaments"] is False
     assert cfg["size"] == 1024
     assert cfg["blur"] == 0.0
 
@@ -196,7 +287,14 @@ def test_client_config_exposes_presets_and_geometry():
     data = core.client_config()
     assert len(data["presets"]) == 10
     assert data["default"]["base"] == "#05132E"
+    assert data["default"]["transparent"] is True
+    assert data["default"]["showLine"] is True
+    assert data["default"]["showDot"] is False
+    assert data["default"]["swapOrnaments"] is False
     assert data["geometry"]["R_EDGE"] == core.R_EDGE
+    assert data["geometry"]["ORNAMENT_OUTER_MID"] == core.ORNAMENT_OUTER_MID
+    assert data["geometry"]["ORNAMENT_INNER_MID"] == core.ORNAMENT_INNER_MID
+    assert data["geometry"]["DOT_COUNT"] == core.DOT_COUNT
     assert data["limits"]["sizeOptions"] == [128, 256, 512, 1024, 2048, 4096]
     assert data["limits"]["sizeMin"] == 128
     # 返回的是副本，外部修改不会污染模块内部表

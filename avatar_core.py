@@ -3,13 +3,16 @@
 几何、配色表与解析覆盖率算法均来自 ``generate_demo.py``，在此基础上把
 原先写死的三层配色拆成五个可独立设置的图层，并增加可选的圆内高斯柔焦：
 
-* 画布背景（圆外区域，可设为透明）
+* 画布背景（圆外区域，默认透明）
 * 圆底（R 504 的整圆底色，同时构成最外细边与粗环之间的窄带）
 * 粗环（R 478–500）
-* 细衬线（R 462–466）
+* 细衬线（外圈原位 R 462–466，可用开关显示/隐藏）
+* 圆点虚线（与细衬线同色，可独立开关；与细衬线同时显示时位于内圈
+  R 452 中心线，仅它显示时自动外撑到原细衬线位 R 464 中心线）
 * 中心圆底（r < 462，留给 Logo）
 
-当五个图层取默认值、且柔焦为 0 时，渲染结果与原脚本逐像素一致。
+细衬线与圆点虚线支持对调内外位置；当五个图层取默认值、且柔焦为 0 时，
+圆内像素与原脚本逐像素一致。
 """
 from __future__ import annotations
 
@@ -36,7 +39,8 @@ BLACK = (0, 0, 0)
 WHITE = (255, 255, 255)
 
 COLOR_KEYS = ("background", "base", "ring", "line", "center")
-CONFIG_KEYS = frozenset((*COLOR_KEYS, "transparent", "blur", "size"))
+BOOLEAN_KEYS = ("transparent", "showLine", "showDot", "swapOrnaments")
+CONFIG_KEYS = frozenset((*COLOR_KEYS, *BOOLEAN_KEYS, "blur", "size"))
 
 SIZE_MIN = 128
 SIZE_MAX = 4096
@@ -47,6 +51,16 @@ GLASS_BLUR_DEFAULT = 18
 GLASS_BLUR_MAX = 32
 AVATAR_BLUR_UI_MAX = 28
 
+# 内圈装饰几何（1024 基准画布，随输出尺寸等比缩放）。
+# 外圈槽位即原细衬线位置 R 462–466，中心线 R 464；内圈槽位向内退一个节距。
+ORNAMENT_THICKNESS = R_GOLD_OUT - R_GOLD_IN   # 4px 细衬线线宽
+ORNAMENT_GAP = 8.0                            # 两圈之间的净间距
+ORNAMENT_PITCH = ORNAMENT_THICKNESS + ORNAMENT_GAP
+ORNAMENT_OUTER_MID = (R_GOLD_OUT + R_GOLD_IN) / 2.0   # 464：原细衬线中心线
+ORNAMENT_INNER_MID = ORNAMENT_OUTER_MID - ORNAMENT_PITCH  # 452
+DOT_COUNT = 72
+DOT_DIAMETER = 5.0
+
 # 几何顺序与 RING_* 命名保持直观：从外到内。
 GEOMETRY = {
     "SIZE": SIZE,
@@ -56,6 +70,12 @@ GEOMETRY = {
     "R_RING_IN": R_RING_IN,
     "R_GOLD_OUT": R_GOLD_OUT,
     "R_GOLD_IN": R_GOLD_IN,
+    "ORNAMENT_THICKNESS": ORNAMENT_THICKNESS,
+    "ORNAMENT_GAP": ORNAMENT_GAP,
+    "ORNAMENT_OUTER_MID": ORNAMENT_OUTER_MID,
+    "ORNAMENT_INNER_MID": ORNAMENT_INNER_MID,
+    "DOT_COUNT": DOT_COUNT,
+    "DOT_DIAMETER": DOT_DIAMETER,
 }
 
 # ---------------------------------------------------------------------------
@@ -92,7 +112,10 @@ PRESETS = [
 DEFAULT_PRESET_ID = "ink-navy"
 DEFAULT_CONFIG: dict[str, Any] = {
     **copy.deepcopy(PRESETS[0]["colors"]),
-    "transparent": False,
+    "transparent": True,
+    "showLine": True,
+    "showDot": False,
+    "swapOrnaments": False,
     "blur": 0,
     "size": SIZE,
 }
@@ -101,7 +124,7 @@ LAYERS = [
     {"key": "background", "name": "画布背景", "en": "CANVAS", "desc": "圆外区域，可设为透明"},
     {"key": "base", "name": "圆底", "en": "BASE", "desc": "外沿细边与环间留白"},
     {"key": "ring", "name": "粗环", "en": "OUTER RING", "desc": "22px 主视觉粗环"},
-    {"key": "line", "name": "细衬线", "en": "HAIRLINE", "desc": "4px 内圈精致细线"},
+    {"key": "line", "name": "细衬线", "en": "HAIRLINE", "desc": "细衬线与圆点虚线共用色"},
     {"key": "center", "name": "中心圆底", "en": "CORE", "desc": "留给 Logo 的大面积底色"},
 ]
 
@@ -133,7 +156,15 @@ def preset_to_config(preset_id: str) -> dict[str, Any]:
     """按预设 id 生成完整配置副本。"""
     for preset in PRESETS:
         if preset["id"] == preset_id:
-            return {**copy.deepcopy(preset["colors"]), "transparent": False, "blur": 0, "size": SIZE}
+            return {
+                **copy.deepcopy(preset["colors"]),
+                "transparent": True,
+                "showLine": True,
+                "showDot": False,
+                "swapOrnaments": False,
+                "blur": 0,
+                "size": SIZE,
+            }
     raise ConfigError(f"未知预设：{preset_id}")
 
 
@@ -157,10 +188,11 @@ def normalize_config(raw: Mapping[str, Any] | None = None) -> dict[str, Any]:
         if key in raw:
             cfg[key] = normalize_hex(raw[key], key)
 
-    if "transparent" in raw:
-        if not isinstance(raw["transparent"], bool):
-            raise ConfigError("transparent 必须是布尔值")
-        cfg["transparent"] = raw["transparent"]
+    for key in BOOLEAN_KEYS:
+        if key in raw:
+            if not isinstance(raw[key], bool):
+                raise ConfigError(f"{key} 必须是布尔值")
+            cfg[key] = raw[key]
 
     if "size" in raw:
         size = raw["size"]
@@ -209,6 +241,71 @@ def _axis(size: int, center: float, scale: float, dtype: type) -> np.ndarray:
     return ((np.arange(size, dtype=dtype) + dtype(0.5) - dtype(center)) / dtype(scale)).astype(dtype, copy=False)
 
 
+def ornament_slots(cfg: Mapping[str, Any]) -> dict[str, float | None]:
+    """返回细衬线与圆点虚线各自的中心线半径（1024 基准 px）。
+
+    可见装饰按顺序占据外圈（原细衬线位 R=464）与内圈（R=452）两个槽位：
+    只显示一项时它始终外撑占外圈；两项都显示时按 ``swapOrnaments`` 决定
+    谁在外、谁在内。
+    """
+    visible: list[str] = []
+    if cfg.get("showLine", True):
+        visible.append("line")
+    if cfg.get("showDot", False):
+        visible.append("dot")
+    if cfg.get("swapOrnaments", False):
+        visible.reverse()
+
+    slots: dict[str, float | None] = {"line": None, "dot": None}
+    for index, key in enumerate(visible):
+        slots[key] = ORNAMENT_OUTER_MID if index == 0 else ORNAMENT_INNER_MID
+    return slots
+
+
+def _draw_dot_ring(
+    img: np.ndarray,
+    size: int,
+    center: float,
+    scale: float,
+    radius: float,
+    color: tuple[int, int, int],
+    dtype: type,
+) -> None:
+    """沿半径 ``radius`` 的圆周绘制等距解析圆点（圆点虚线）。
+
+    每个点按解析覆盖率叠到局部像素窗口，避免在 4096 尺寸下构造整张
+    临时覆盖率矩阵；颜色与细衬线一致。
+    """
+    dot_radius = DOT_DIAMETER / 2.0
+    extent_px = (dot_radius + 0.5) * scale
+    pixel_dtype = np.float32 if dtype is np.float32 else np.float64
+    rgb = (np.float32(color[0]), np.float32(color[1]), np.float32(color[2])) if pixel_dtype is np.float32 else color
+
+    for index in range(DOT_COUNT):
+        angle = (2.0 * math.pi * index) / DOT_COUNT
+        px = center + radius * math.cos(angle) * scale
+        py = center + radius * math.sin(angle) * scale
+
+        x0 = max(0, int(math.floor(px - extent_px - 1.0)))
+        x1 = min(size, int(math.ceil(px + extent_px + 1.0)))
+        y0 = max(0, int(math.floor(py - extent_px - 1.0)))
+        y1 = min(size, int(math.ceil(py + extent_px + 1.0)))
+        if x0 >= x1 or y0 >= y1:
+            continue
+
+        xs = (np.arange(x0, x1, dtype=pixel_dtype) + pixel_dtype(0.5) - pixel_dtype(px)) / pixel_dtype(scale)
+        ys = (np.arange(y0, y1, dtype=pixel_dtype) + pixel_dtype(0.5) - pixel_dtype(py)) / pixel_dtype(scale)
+        dist = np.sqrt(xs[None, :] ** 2 + ys[:, None] ** 2)
+        cov = np.clip(dot_radius - dist + 0.5, 0.0, 1.0).astype(pixel_dtype, copy=False)
+
+        region = img[y0:y1, x0:x1, :]
+        inv = 1.0 - cov
+        for channel in range(3):
+            band = region[..., channel]
+            band *= inv
+            band += rgb[channel] * cov
+
+
 def _layers_image(size: int, cfg: Mapping[str, Any]) -> tuple[np.ndarray, np.ndarray]:
     """返回 (圆内图层 RGB 浮点数组, 外圆 alpha 覆盖率)。"""
     scale = size / SIZE
@@ -233,7 +330,13 @@ def _layers_image(size: int, cfg: Mapping[str, Any]) -> tuple[np.ndarray, np.nda
         _blend_inplace(img, center_rgb, disk_cover(r, R_GOLD_IN))
 
     _blend_inplace(img, ring, ring_cover(r, R_RING_IN, R_RING_OUT))
-    _blend_inplace(img, line, ring_cover(r, R_GOLD_IN, R_GOLD_OUT))
+
+    slots = ornament_slots(cfg)
+    if slots["line"] is not None:
+        mid = slots["line"]
+        _blend_inplace(img, line, ring_cover(r, mid - ORNAMENT_THICKNESS / 2.0, mid + ORNAMENT_THICKNESS / 2.0))
+    if slots["dot"] is not None:
+        _draw_dot_ring(img, size, center, scale, slots["dot"], line, dtype)
 
     alpha = disk_cover(r, R_EDGE)
     return img, alpha

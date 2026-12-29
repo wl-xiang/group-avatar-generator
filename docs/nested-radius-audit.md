@@ -57,6 +57,8 @@ d = s + p
 | `.panel` → `#shuffleBtn`、顶栏 / 导出胶囊按钮 | 28px | — | 独立胶囊，保留 `999px` |
 | `.preset-card` → `__mini` / `__check`，`.footnote` → `__mark`，`.switch`，range thumb，色板指针，透明提示圆环 | — | — | 圆形图形，保留 `50%` / `999px` |
 | `.picker-popover` → `.picker__mode` / `.sv-plane` / `.transparent-note__icon` | 22px | 水平 17px，垂直距离远大于水平 | 非等距；保留 `12px` / `14px` / `20px` |
+| `.ornament-card` → `.ornament-option`（内圈装饰选项） | 14px | 水平 10px+1px=11px；垂直在标题行下方（>40px） | 非等距，保留 `B = 7px`（与 `--radius-badge` 一致；移动端 6px） |
+| `.ornament-card` → `.mini-btn`（对调）、`.ornament-option` → `.switch--sm` | — | — | 独立胶囊 / 开关，保留 `999px` 与 `50%` 圆形滑块 |
 | `.token-strip` → `.token-chip` | 18px | 水平 7px / 垂直 8px | 非等距且 chip 当前无底色与描边，保留 `12px` |
 
 ## 响应式圆角

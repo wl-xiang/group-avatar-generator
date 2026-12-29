@@ -20,6 +20,37 @@ function strokeRing(ctx, cx, cy, radius, width, color) {
   ctx.stroke();
 }
 
+/** 与 avatar_core.ornament_slots 保持一致：仅一项时自动占外圈，两项时按 swapOrnaments 对调。 */
+function getOrnamentSlots(config, geometry) {
+  const visible = [];
+  if (config.showLine !== false) visible.push('line');
+  if (config.showDot === true) visible.push('dot');
+  if (config.swapOrnaments === true) visible.reverse();
+
+  const slots = { line: null, dot: null };
+  visible.forEach((key, index) => {
+    slots[key] = index === 0 ? geometry.ORNAMENT_OUTER_MID : geometry.ORNAMENT_INNER_MID;
+  });
+  return slots;
+}
+
+function drawOrnaments(ctx, cx, cy, scale, config, geometry) {
+  const slots = getOrnamentSlots(config, geometry);
+
+  if (slots.line !== null) {
+    strokeRing(ctx, cx, cy, slots.line * scale, geometry.ORNAMENT_THICKNESS * scale, config.line);
+  }
+
+  if (slots.dot !== null) {
+    const dotRadius = (geometry.DOT_DIAMETER / 2) * scale;
+    const orbit = slots.dot * scale;
+    for (let i = 0; i < geometry.DOT_COUNT; i += 1) {
+      const angle = (i / geometry.DOT_COUNT) * TAU;
+      fillCircle(ctx, cx + Math.cos(angle) * orbit, cy + Math.sin(angle) * orbit, dotRadius, config.line);
+    }
+  }
+}
+
 function getScratchCanvas(width, height) {
   if (typeof document === 'undefined') return null;
   if (!scratchCanvas) scratchCanvas = document.createElement('canvas');
@@ -49,8 +80,6 @@ export function drawAvatar(canvas, config, geometry) {
   const rEdge = geometry.R_EDGE * scale;
   const rRingMid = ((geometry.R_RING_OUT + geometry.R_RING_IN) / 2) * scale;
   const ringWidth = (geometry.R_RING_OUT - geometry.R_RING_IN) * scale;
-  const rLineMid = ((geometry.R_GOLD_OUT + geometry.R_GOLD_IN) / 2) * scale;
-  const lineWidth = (geometry.R_GOLD_OUT - geometry.R_GOLD_IN) * scale;
   const rCenter = geometry.R_GOLD_IN * scale;
 
   ctx.save();
@@ -69,13 +98,13 @@ export function drawAvatar(canvas, config, geometry) {
     fillCircle(target, ox, oy, rEdge, config.base);
     fillCircle(target, ox, oy, rCenter, config.center);
     strokeRing(target, ox, oy, rRingMid, ringWidth, config.ring);
-    strokeRing(target, ox, oy, rLineMid, lineWidth, config.line);
+    drawOrnaments(target, ox, oy, scale, config, geometry);
   };
 
   const blurPx = Math.max(0, Number(config.blur) || 0) * scale;
 
   if (blurPx > 0.01) {
-    // 与后端 ``_layers_image`` 对齐：先在整张「圆底」不透明图上叠好中心、圆环与细线，
+    // 与后端 ``_layers_image`` 对齐：先在整张「圆底」不透明图上叠好中心、圆环与内圈装饰，
     // 再做整体高斯模糊，最后按外圆轮廓裁切。加一圈 padding，避免画布边界把模糊截断。
     const pad = Math.ceil(blurPx * 3 + 2);
     const off = getScratchCanvas(width + pad * 2, height + pad * 2);
@@ -88,11 +117,8 @@ export function drawAvatar(canvas, config, geometry) {
       offCtx.filter = 'none';
       offCtx.fillStyle = config.base;
       offCtx.fillRect(0, 0, off.width, off.height);
-      fillCircle(offCtx, cx + pad, cy + pad, rCenter, config.center);
-      strokeRing(offCtx, cx + pad, cy + pad, rRingMid, ringWidth, config.ring);
-      strokeRing(offCtx, cx + pad, cy + pad, rLineMid, lineWidth, config.line);
       offCtx.restore();
-
+      drawLayers(offCtx, cx + pad, cy + pad);
       fillBackground();
       ctx.save();
       ctx.beginPath();

@@ -50,6 +50,9 @@
     <symbol id="icon-fit" viewBox="0 0 24 24">
       <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>
     </symbol>
+    <symbol id="icon-swap" viewBox="0 0 24 24">
+      <path d="M7 4 3.5 7.5 7 11M3.5 7.5H16a4 4 0 0 1 4 4v1M17 20l3.5-3.5L17 13M20.5 16.5H8a4 4 0 0 1-4-4v-1"/>
+    </symbol>
   </svg>
 
   <!-- 动态环境光：颜色跟随当前图层配色 -->
@@ -110,12 +113,57 @@
 
           <div class="layer-list" id="layerList" role="group" aria-label="图层列表"></div>
 
+          <div class="ornament-card" id="ornamentCard">
+            <div class="ornament-card__top">
+              <div class="ornament-card__title">
+                <strong>内圈装饰</strong>
+                <span>与细衬线同色</span>
+              </div>
+              <button class="mini-btn" id="swapOrnamentsBtn" type="button" aria-pressed="false" disabled title="对调细衬线与圆点虚线的内外位置">
+                <svg aria-hidden="true"><use href="#icon-swap"></use></svg>
+                <span>对调</span>
+              </button>
+            </div>
+            <div class="ornament-options">
+              <div class="ornament-option">
+                <span class="ornament-glyph" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+                </span>
+                <span class="ornament-option__copy">
+                  <strong>细衬线</strong>
+                  <small>4px 实线</small>
+                </span>
+                <button class="switch switch--sm" id="lineToggle" type="button" role="switch" aria-checked="true" aria-label="显示细衬线">
+                  <span class="switch__thumb"></span>
+                </button>
+              </div>
+              <div class="ornament-option">
+                <span class="ornament-glyph" aria-hidden="true">
+                  <svg viewBox="0 0 24 24">
+                    <circle cx="21" cy="12" r="1.5" fill="currentColor"/><circle cx="18.36" cy="18.36" r="1.5" fill="currentColor"/>
+                    <circle cx="12" cy="21" r="1.5" fill="currentColor"/><circle cx="5.64" cy="18.36" r="1.5" fill="currentColor"/>
+                    <circle cx="3" cy="12" r="1.5" fill="currentColor"/><circle cx="5.64" cy="5.64" r="1.5" fill="currentColor"/>
+                    <circle cx="12" cy="3" r="1.5" fill="currentColor"/><circle cx="18.36" cy="5.64" r="1.5" fill="currentColor"/>
+                  </svg>
+                </span>
+                <span class="ornament-option__copy">
+                  <strong>圆点虚线</strong>
+                  <small>微点虚线</small>
+                </span>
+                <button class="switch switch--sm" id="dotToggle" type="button" role="switch" aria-checked="false" aria-label="显示圆点虚线">
+                  <span class="switch__thumb"></span>
+                </button>
+              </div>
+            </div>
+            <p class="ornament-card__note" id="ornamentOrder">外圈 细衬线 · 内圈 圆点虚线</p>
+          </div>
+
           <div class="inline-setting">
             <div class="inline-setting__copy">
               <strong>透明画布</strong>
               <span>圆外不保留底色，导出 RGBA PNG</span>
             </div>
-            <button class="switch" id="transparentToggle" type="button" role="switch" aria-checked="false" aria-label="透明画布">
+            <button class="switch" id="transparentToggle" type="button" role="switch" aria-checked="true" aria-label="透明画布">
               <span class="switch__thumb"></span>
             </button>
           </div>
@@ -247,7 +295,7 @@
             <div class="export-meta">
               <div>
                 <span>文件格式</span>
-                <strong id="formatLabel">PNG · RGB</strong>
+                <strong id="formatLabel">PNG · RGBA</strong>
               </div>
               <div>
                 <span>渲染方式</span>
