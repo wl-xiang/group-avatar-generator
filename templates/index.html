@@ -155,7 +155,15 @@
                 </button>
               </div>
             </div>
-            <p class="ornament-card__note" id="ornamentOrder">外圈 细衬线 · 内圈 圆点虚线</p>
+            <div class="ornament-density" id="dotDensityRow">
+              <div class="ornament-density__top">
+                <label for="dotDensityRange">圆点密度</label>
+                <output class="value-badge value-badge--compact" id="dotDensityValue" for="dotDensityRange">72 点</output>
+              </div>
+              <input class="range" id="dotDensityRange" type="range" min="24" max="180" step="1" value="72" disabled aria-label="圆点密度">
+              <div class="range-scale"><span>疏</span><span>圆点数量</span><span>180 点</span></div>
+            </div>
+            <p class="ornament-card__note" id="ornamentOrder">仅细衬线：位于外圈原位</p>
           </div>
 
           <div class="inline-setting">
@@ -189,7 +197,15 @@
             </div>
             <input class="range" id="avatarBlurRange" type="range" min="0" max="28" step="1" value="0">
             <div class="range-scale"><span>清晰</span><span>柔焦</span><span>28 px</span></div>
-            <p class="slider-card__desc">只柔化外圆内部的图层，外轮廓与圆外区域保持干净。</p>
+            <div class="slider-sub">
+              <div class="slider-sub__top">
+                <label for="blurStartRange">柔焦起始点</label>
+                <output class="value-badge value-badge--compact" id="blurStartValue" for="blurStartRange">圆周</output>
+              </div>
+              <input class="range" id="blurStartRange" type="range" min="0" max="180" step="1" value="0" aria-label="柔焦起始点向内移动距离">
+              <div class="range-scale"><span>圆周</span><span>向内移动</span><span>内移 180 px</span></div>
+            </div>
+            <p class="slider-card__desc">只柔化外圆内部的图层，外轮廓与圆外区域保持干净；起始点向内移动后，外圈保持清晰。</p>
           </div>
 
           <div class="slider-card">

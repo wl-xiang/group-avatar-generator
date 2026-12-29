@@ -40,12 +40,17 @@ WHITE = (255, 255, 255)
 
 COLOR_KEYS = ("background", "base", "ring", "line", "center")
 BOOLEAN_KEYS = ("transparent", "showLine", "showDot", "swapOrnaments")
-CONFIG_KEYS = frozenset((*COLOR_KEYS, *BOOLEAN_KEYS, "blur", "size"))
+INT_KEYS = ("dotCount",)
+NUMBER_KEYS = ("blur", "blurStart")
+CONFIG_KEYS = frozenset((*COLOR_KEYS, *BOOLEAN_KEYS, *INT_KEYS, *NUMBER_KEYS, "size"))
 
 SIZE_MIN = 128
 SIZE_MAX = 4096
 BLUR_MIN = 0.0
 BLUR_MAX = 32.0
+BLUR_START_MIN = 0.0
+BLUR_START_MAX = 180.0
+BLUR_START_FEATHER = 10.0   # 柔焦起始点外侧的光学过渡带（1024 基准 px）
 SIZE_OPTIONS = (128, 256, 512, 1024, 2048, 4096)
 GLASS_BLUR_DEFAULT = 18
 GLASS_BLUR_MAX = 32
@@ -59,6 +64,8 @@ ORNAMENT_PITCH = ORNAMENT_THICKNESS + ORNAMENT_GAP
 ORNAMENT_OUTER_MID = (R_GOLD_OUT + R_GOLD_IN) / 2.0   # 464：原细衬线中心线
 ORNAMENT_INNER_MID = ORNAMENT_OUTER_MID - ORNAMENT_PITCH  # 452
 DOT_COUNT = 72
+DOT_COUNT_MIN = 24
+DOT_COUNT_MAX = 180
 DOT_DIAMETER = 5.0
 
 # 几何顺序与 RING_* 命名保持直观：从外到内。
@@ -76,6 +83,7 @@ GEOMETRY = {
     "ORNAMENT_INNER_MID": ORNAMENT_INNER_MID,
     "DOT_COUNT": DOT_COUNT,
     "DOT_DIAMETER": DOT_DIAMETER,
+    "BLUR_START_FEATHER": BLUR_START_FEATHER,
 }
 
 # ---------------------------------------------------------------------------
@@ -116,7 +124,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "showLine": True,
     "showDot": False,
     "swapOrnaments": False,
+    "dotCount": DOT_COUNT,
     "blur": 0,
+    "blurStart": 0.0,
     "size": SIZE,
 }
 
@@ -162,7 +172,9 @@ def preset_to_config(preset_id: str) -> dict[str, Any]:
                 "showLine": True,
                 "showDot": False,
                 "swapOrnaments": False,
+                "dotCount": DOT_COUNT,
                 "blur": 0,
+                "blurStart": 0.0,
                 "size": SIZE,
             }
     raise ConfigError(f"未知预设：{preset_id}")
@@ -202,15 +214,28 @@ def normalize_config(raw: Mapping[str, Any] | None = None) -> dict[str, Any]:
             raise ConfigError(f"size 需在 {SIZE_MIN}–{SIZE_MAX} 之间")
         cfg["size"] = size
 
-    if "blur" in raw:
-        blur = raw["blur"]
-        if isinstance(blur, bool) or not isinstance(blur, (int, float)):
-            raise ConfigError("blur 必须是数字")
-        if not math.isfinite(float(blur)):
-            raise ConfigError("blur 必须是有限数字")
-        if not BLUR_MIN <= float(blur) <= BLUR_MAX:
-            raise ConfigError(f"blur 需在 {BLUR_MIN:g}–{BLUR_MAX:g} 之间")
-        cfg["blur"] = float(blur)
+    if "dotCount" in raw:
+        count = raw["dotCount"]
+        if isinstance(count, bool) or not isinstance(count, int):
+            raise ConfigError("dotCount 必须是整数")
+        if not DOT_COUNT_MIN <= count <= DOT_COUNT_MAX:
+            raise ConfigError(f"dotCount 需在 {DOT_COUNT_MIN}–{DOT_COUNT_MAX} 之间")
+        cfg["dotCount"] = count
+
+    for key, lower, upper in (
+        ("blur", BLUR_MIN, BLUR_MAX),
+        ("blurStart", BLUR_START_MIN, BLUR_START_MAX),
+    ):
+        if key not in raw:
+            continue
+        value = raw[key]
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ConfigError(f"{key} 必须是数字")
+        if not math.isfinite(float(value)):
+            raise ConfigError(f"{key} 必须是有限数字")
+        if not lower <= float(value) <= upper:
+            raise ConfigError(f"{key} 需在 {lower:g}–{upper:g} 之间")
+        cfg[key] = float(value)
 
     return cfg
 
@@ -270,8 +295,9 @@ def _draw_dot_ring(
     radius: float,
     color: tuple[int, int, int],
     dtype: type,
+    count: int,
 ) -> None:
-    """沿半径 ``radius`` 的圆周绘制等距解析圆点（圆点虚线）。
+    """沿半径 ``radius`` 的圆周绘制 ``count`` 个等距解析圆点（圆点虚线）。
 
     每个点按解析覆盖率叠到局部像素窗口，避免在 4096 尺寸下构造整张
     临时覆盖率矩阵；颜色与细衬线一致。
@@ -281,8 +307,8 @@ def _draw_dot_ring(
     pixel_dtype = np.float32 if dtype is np.float32 else np.float64
     rgb = (np.float32(color[0]), np.float32(color[1]), np.float32(color[2])) if pixel_dtype is np.float32 else color
 
-    for index in range(DOT_COUNT):
-        angle = (2.0 * math.pi * index) / DOT_COUNT
+    for index in range(count):
+        angle = (2.0 * math.pi * index) / count
         px = center + radius * math.cos(angle) * scale
         py = center + radius * math.sin(angle) * scale
 
@@ -306,8 +332,8 @@ def _draw_dot_ring(
             band += rgb[channel] * cov
 
 
-def _layers_image(size: int, cfg: Mapping[str, Any]) -> tuple[np.ndarray, np.ndarray]:
-    """返回 (圆内图层 RGB 浮点数组, 外圆 alpha 覆盖率)。"""
+def _layers_image(size: int, cfg: Mapping[str, Any]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """返回 (圆内图层 RGB 浮点数组, 外圆 alpha 覆盖率, 归一化半径网格)。"""
     scale = size / SIZE
     center = size / 2.0
     # 2048 以内使用 float64，与原始脚本的逐像素结果严格一致；
@@ -336,10 +362,10 @@ def _layers_image(size: int, cfg: Mapping[str, Any]) -> tuple[np.ndarray, np.nda
         mid = slots["line"]
         _blend_inplace(img, line, ring_cover(r, mid - ORNAMENT_THICKNESS / 2.0, mid + ORNAMENT_THICKNESS / 2.0))
     if slots["dot"] is not None:
-        _draw_dot_ring(img, size, center, scale, slots["dot"], line, dtype)
+        _draw_dot_ring(img, size, center, scale, slots["dot"], line, dtype, cfg["dotCount"])
 
     alpha = disk_cover(r, R_EDGE)
-    return img, alpha
+    return img, alpha, r
 
 
 def render_avatar(
@@ -354,6 +380,9 @@ def render_avatar(
     参数可通过 ``config`` 传入，也可用关键字覆盖其中个别字段。
     ``blur`` 是 1024 基准画布上的柔焦半径（px），按输出尺寸等比缩放，
     只作用于外圆内部，外轮廓与圆外区域保持清晰。
+    ``blurStart`` 是柔焦起始点从外圆周向内移动的距离（1024 基准 px）：
+    0 表示从圆周开始（整个圆内柔焦）；大于 0 时起始点外侧保留清晰，
+    并在其外侧 10px 过渡带内平滑衔接到柔焦区域。
     """
     raw = dict(config or {})
     if size is not None:
@@ -365,12 +394,25 @@ def render_avatar(
     cfg = normalize_config(raw)
 
     out_size = cfg["size"]
-    img, alpha = _layers_image(out_size, cfg)
+    img, alpha, r = _layers_image(out_size, cfg)
 
     if cfg["blur"] > 0:
         rgb8 = np.rint(np.clip(img, 0.0, 255.0)).astype(np.uint8)
         blurred = Image.fromarray(rgb8).filter(ImageFilter.GaussianBlur(radius=cfg["blur"] * out_size / SIZE))
-        img = np.asarray(blurred, dtype=np.float64 if out_size <= 2048 else np.float32)
+        blurred_arr = np.asarray(blurred, dtype=img.dtype)
+
+        if cfg["blurStart"] > 0:
+            # 起始半径：柔焦从这里向内完全生效；向外 10px 平滑衰减到清晰。
+            start_radius = R_EDGE - cfg["blurStart"]
+            t = np.clip((start_radius + BLUR_START_FEATHER - r) / BLUR_START_FEATHER, 0.0, 1.0)
+            weight = (t * t * (3.0 - 2.0 * t)).astype(img.dtype, copy=False)
+            inv_weight = img.dtype.type(1.0) - weight
+            for channel in range(3):
+                band = img[..., channel]
+                band *= inv_weight
+                band += blurred_arr[..., channel] * weight
+        else:
+            img = blurred_arr
 
     rgba = np.empty((out_size, out_size, 4), dtype=np.uint8)
 
@@ -414,6 +456,10 @@ def client_config() -> dict[str, Any]:
             "sizeMax": SIZE_MAX,
             "blurMin": BLUR_MIN,
             "blurMax": BLUR_MAX,
+            "blurStartMin": BLUR_START_MIN,
+            "blurStartMax": BLUR_START_MAX,
+            "dotCountMin": DOT_COUNT_MIN,
+            "dotCountMax": DOT_COUNT_MAX,
             "avatarBlurUiMax": AVATAR_BLUR_UI_MAX,
             "glassBlurDefault": GLASS_BLUR_DEFAULT,
             "glassBlurMax": GLASS_BLUR_MAX,

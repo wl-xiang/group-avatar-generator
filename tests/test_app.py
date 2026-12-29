@@ -46,6 +46,11 @@ def test_index_renders_workspace(client):
     assert 'id="dotToggle"' in html
     assert 'id="swapOrnamentsBtn"' in html
     assert 'id="ornamentOrder"' in html
+    assert 'id="dotDensityRow"' in html
+    assert 'id="dotDensityRange"' in html
+    assert 'id="dotDensityValue"' in html
+    assert 'id="blurStartRange"' in html
+    assert 'id="blurStartValue"' in html
     assert 'id="transparentToggle"' in html
     assert 'role="switch" aria-checked="true" aria-label="透明画布"' in html
     assert 'id="formatLabel">PNG · RGBA<' in html
@@ -107,6 +112,23 @@ def test_render_accepts_ornament_options(client):
     assert not np.array_equal(np.asarray(expected), np.asarray(default_order))
 
 
+def test_render_accepts_dot_density_and_blur_start(client):
+    payload = {"size": 256, "showDot": True, "dotCount": 48, "blur": 6, "blurStart": 30}
+    response = client.post("/api/render", json=payload)
+    assert response.status_code == 200
+    image = Image.open(io.BytesIO(response.data)).convert("RGBA")
+    expected = core.render_avatar(payload)
+    assert np.array_equal(np.asarray(image), np.asarray(expected))
+
+    sparse = np.asarray(core.render_avatar({**payload, "dotCount": 24}))
+    dense = np.asarray(core.render_avatar({**payload, "dotCount": 180}))
+    assert not np.array_equal(sparse, dense)
+
+    full_blur = np.asarray(core.render_avatar({**payload, "blurStart": 0}))
+    shifted_blur = np.asarray(core.render_avatar({**payload, "blurStart": 60}))
+    assert not np.array_equal(full_blur, shifted_blur)
+
+
 def test_render_transparent_png(client):
     response = client.post("/api/render", json={"size": 512, "transparent": True})
     assert response.status_code == 200
@@ -132,6 +154,11 @@ def test_render_small_sizes(client, size):
         {"size": 64},
         {"size": 99999},
         {"blur": 100},
+        {"blurStart": -1},
+        {"blurStart": 181},
+        {"dotCount": 23},
+        {"dotCount": 181},
+        {"dotCount": 72.5},
         {"transparent": "true"},
         {"unknown": 1},
     ],

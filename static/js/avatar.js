@@ -4,6 +4,7 @@
 const TAU = Math.PI * 2;
 
 let scratchCanvas = null;
+let blurLayerCanvas = null;
 
 function fillCircle(ctx, cx, cy, radius, color) {
   ctx.fillStyle = color;
@@ -44,8 +45,9 @@ function drawOrnaments(ctx, cx, cy, scale, config, geometry) {
   if (slots.dot !== null) {
     const dotRadius = (geometry.DOT_DIAMETER / 2) * scale;
     const orbit = slots.dot * scale;
-    for (let i = 0; i < geometry.DOT_COUNT; i += 1) {
-      const angle = (i / geometry.DOT_COUNT) * TAU;
+    const dotCount = Math.max(1, Math.round(Number(config.dotCount) || geometry.DOT_COUNT));
+    for (let i = 0; i < dotCount; i += 1) {
+      const angle = (i / dotCount) * TAU;
       fillCircle(ctx, cx + Math.cos(angle) * orbit, cy + Math.sin(angle) * orbit, dotRadius, config.line);
     }
   }
@@ -61,10 +63,20 @@ function getScratchCanvas(width, height) {
   return scratchCanvas;
 }
 
+function getBlurLayerCanvas(width, height) {
+  if (typeof document === 'undefined') return null;
+  if (!blurLayerCanvas) blurLayerCanvas = document.createElement('canvas');
+  if (blurLayerCanvas.width !== width || blurLayerCanvas.height !== height) {
+    blurLayerCanvas.width = width;
+    blurLayerCanvas.height = height;
+  }
+  return blurLayerCanvas;
+}
+
 /**
  * 在 canvas 上绘制头像打底。
  * @param {HTMLCanvasElement} canvas 正方形画布（内部像素尺寸可任意）
- * @param {object} config 包含五个颜色、transparent、blur（1024 基准 px）
+ * @param {object} config 包含五个颜色、transparent、showLine、showDot、swapOrnaments、dotCount、blur、blurStart
  * @param {object} geometry 来自后端 client_config.geometry
  */
 export function drawAvatar(canvas, config, geometry) {
@@ -108,25 +120,54 @@ export function drawAvatar(canvas, config, geometry) {
     // 再做整体高斯模糊，最后按外圆轮廓裁切。加一圈 padding，避免画布边界把模糊截断。
     const pad = Math.ceil(blurPx * 3 + 2);
     const off = getScratchCanvas(width + pad * 2, height + pad * 2);
+    const blurLayer = getBlurLayerCanvas(width, height);
 
-    if (off) {
+    if (off && blurLayer) {
       const offCtx = off.getContext('2d');
       offCtx.save();
       offCtx.setTransform(1, 0, 0, 1, 0, 0);
       offCtx.globalAlpha = 1;
+      offCtx.globalCompositeOperation = 'source-over';
       offCtx.filter = 'none';
       offCtx.fillStyle = config.base;
       offCtx.fillRect(0, 0, off.width, off.height);
       offCtx.restore();
       drawLayers(offCtx, cx + pad, cy + pad);
+
+      const layerCtx = blurLayer.getContext('2d');
+      layerCtx.save();
+      layerCtx.setTransform(1, 0, 0, 1, 0, 0);
+      layerCtx.globalAlpha = 1;
+      layerCtx.globalCompositeOperation = 'source-over';
+      layerCtx.clearRect(0, 0, width, height);
+      layerCtx.beginPath();
+      layerCtx.arc(cx, cy, rEdge, 0, TAU);
+      layerCtx.clip();
+      layerCtx.filter = `blur(${blurPx.toFixed(3)}px)`;
+      layerCtx.drawImage(off, -pad, -pad);
+      layerCtx.restore();
+
+      // 柔焦起始点向内移动：外圈清晰，向内经 10px 过渡带进入完整柔焦。
+      const blurStart = Math.max(0, Number(config.blurStart) || 0);
+      if (blurStart > 0.001) {
+        const featherPx = (geometry.BLUR_START_FEATHER ?? 10) * scale;
+        const rStart = Math.max(0, (geometry.R_EDGE - blurStart) * scale);
+        layerCtx.save();
+        layerCtx.globalCompositeOperation = 'destination-in';
+        const mask = layerCtx.createRadialGradient(cx, cy, rStart, cx, cy, rStart + featherPx);
+        mask.addColorStop(0, 'rgba(0, 0, 0, 1)');
+        mask.addColorStop(0.25, 'rgba(0, 0, 0, 0.84375)');
+        mask.addColorStop(0.5, 'rgba(0, 0, 0, 0.5)');
+        mask.addColorStop(0.75, 'rgba(0, 0, 0, 0.15625)');
+        mask.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        layerCtx.fillStyle = mask;
+        layerCtx.fillRect(0, 0, width, height);
+        layerCtx.restore();
+      }
+
       fillBackground();
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(cx, cy, rEdge, 0, TAU);
-      ctx.clip();
-      ctx.filter = `blur(${blurPx.toFixed(3)}px)`;
-      ctx.drawImage(off, -pad, -pad);
-      ctx.restore();
+      drawLayers(ctx, cx, cy);
+      ctx.drawImage(blurLayer, 0, 0);
     } else {
       fillBackground();
       drawLayers(ctx, cx, cy);

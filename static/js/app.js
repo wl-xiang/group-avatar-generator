@@ -43,10 +43,15 @@ const el = {
   transparentToggle: $('transparentToggle'),
   lineToggle: $('lineToggle'),
   dotToggle: $('dotToggle'),
+  dotDensityRow: $('dotDensityRow'),
+  dotDensityRange: $('dotDensityRange'),
+  dotDensityValue: $('dotDensityValue'),
   swapOrnamentsBtn: $('swapOrnamentsBtn'),
   ornamentOrder: $('ornamentOrder'),
   avatarBlurRange: $('avatarBlurRange'),
   avatarBlurValue: $('avatarBlurValue'),
+  blurStartRange: $('blurStartRange'),
+  blurStartValue: $('blurStartValue'),
   glassBlurRange: $('glassBlurRange'),
   glassBlurValue: $('glassBlurValue'),
   presetGrid: $('presetGrid'),
@@ -117,11 +122,13 @@ function createDefaultState() {
     showLine: defaults.showLine,
     showDot: defaults.showDot,
     swapOrnaments: defaults.swapOrnaments,
+    dotCount: defaults.dotCount,
     base: defaults.base,
     ring: defaults.ring,
     line: defaults.line,
     center: defaults.center,
     blur: defaults.blur,
+    blurStart: defaults.blurStart,
     uiBlur: limits.glassBlurDefault,
     size: defaults.size,
     preset: firstPreset ? firstPreset.id : 'custom',
@@ -147,8 +154,14 @@ function sanitizeState(raw) {
     if (typeof raw[key] === 'boolean') clean[key] = raw[key];
   }
 
+  if (typeof raw.dotCount === 'number' && Number.isFinite(raw.dotCount)) {
+    clean.dotCount = Math.round(clamp(raw.dotCount, limits.dotCountMin, limits.dotCountMax));
+  }
   if (typeof raw.blur === 'number' && Number.isFinite(raw.blur)) {
     clean.blur = Math.round(clamp(raw.blur, limits.blurMin, limits.avatarBlurUiMax));
+  }
+  if (typeof raw.blurStart === 'number' && Number.isFinite(raw.blurStart)) {
+    clean.blurStart = Math.round(clamp(raw.blurStart, limits.blurStartMin, limits.blurStartMax));
   }
   if (typeof raw.uiBlur === 'number' && Number.isFinite(raw.uiBlur)) {
     clean.uiBlur = Math.round(clamp(raw.uiBlur, 0, limits.glassBlurMax));
@@ -198,11 +211,13 @@ function avatarConfig() {
     showLine: state.showLine,
     showDot: state.showDot,
     swapOrnaments: state.swapOrnaments,
+    dotCount: state.dotCount,
     base: state.base,
     ring: state.ring,
     line: state.line,
     center: state.center,
     blur: state.blur,
+    blurStart: state.blurStart,
   };
 }
 
@@ -266,7 +281,9 @@ function renderPresetGrid() {
         showLine: true,
         showDot: false,
         swapOrnaments: false,
+        dotCount: defaults.dotCount,
         blur: 0,
+        blurStart: 0,
       }, geometry);
     }
     presetNodes.set(id, card);
@@ -666,12 +683,27 @@ function applyState(options = {}) {
     : '两项装饰均显示时可对调内外位置';
   el.ornamentOrder.textContent = getOrnamentOrderText();
 
+  el.dotDensityRange.min = String(limits.dotCountMin);
+  el.dotDensityRange.max = String(limits.dotCountMax);
+  el.dotDensityRange.value = String(state.dotCount);
+  el.dotDensityValue.textContent = `${state.dotCount} 点`;
+  setRangeFill(el.dotDensityRange, ((state.dotCount - limits.dotCountMin) / (limits.dotCountMax - limits.dotCountMin)) * 100);
+  el.dotDensityRange.disabled = !state.showDot;
+  el.dotDensityRow.classList.toggle('is-disabled', !state.showDot);
+  el.dotDensityRow.title = state.showDot ? '调节圆点虚线的圆点数量' : '开启圆点虚线后可调节密度';
+
   updateLayerRows();
 
   // 滑块
   el.avatarBlurRange.value = String(state.blur);
   el.avatarBlurValue.textContent = formatPx(state.blur);
   setRangeFill(el.avatarBlurRange, (state.blur / limits.avatarBlurUiMax) * 100);
+
+  el.blurStartRange.min = String(limits.blurStartMin);
+  el.blurStartRange.max = String(limits.blurStartMax);
+  el.blurStartRange.value = String(state.blurStart);
+  el.blurStartValue.textContent = state.blurStart === 0 ? '圆周' : `内移 ${state.blurStart} px`;
+  setRangeFill(el.blurStartRange, ((state.blurStart - limits.blurStartMin) / (limits.blurStartMax - limits.blurStartMin)) * 100);
 
   el.glassBlurRange.value = String(state.uiBlur);
   el.glassBlurValue.textContent = formatPx(state.uiBlur);
@@ -1245,8 +1277,26 @@ function bindEvents() {
     applyState();
   });
 
+  el.dotDensityRange.addEventListener('input', () => {
+    state.dotCount = Math.round(clamp(
+      Number(el.dotDensityRange.value),
+      limits.dotCountMin,
+      limits.dotCountMax,
+    ));
+    applyState({ pickerSync: 'preserve', skipPickerReposition: true });
+  });
+
   el.avatarBlurRange.addEventListener('input', () => {
     state.blur = Number(el.avatarBlurRange.value);
+    applyState({ pickerSync: 'preserve', skipPickerReposition: true });
+  });
+
+  el.blurStartRange.addEventListener('input', () => {
+    state.blurStart = Math.round(clamp(
+      Number(el.blurStartRange.value),
+      limits.blurStartMin,
+      limits.blurStartMax,
+    ));
     applyState({ pickerSync: 'preserve', skipPickerReposition: true });
   });
 

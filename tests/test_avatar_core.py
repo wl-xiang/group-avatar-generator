@@ -229,6 +229,72 @@ def test_dot_ring_render_is_resolution_independent_and_blur_safe():
     assert not np.array_equal(crisp[..., :3], soft[..., :3])
 
 
+def test_dot_density_changes_dot_count():
+    base_config = {
+        "background": "#112233",
+        "base": "#102030",
+        "ring": "#AA00BB",
+        "line": "#00CC88",
+        "center": "#FFEEDD",
+        "transparent": True,
+        "size": 1024,
+        "showLine": False,
+        "showDot": True,
+    }
+    counts = []
+    for dot_count in (24, 72, 180):
+        arr = render_array({**base_config, "dotCount": dot_count})
+        outer, inner = _ornament_counts(arr)
+        assert inner == 0
+        counts.append(outer)
+    assert counts[0] < counts[1] < counts[2]
+    # 180 点相对 24 点应有明显更多的细线色像素。
+    assert counts[2] > counts[0] * 3
+    # 密度不影响细衬线实线（开关仍然有效）。
+    line_only = render_array({**base_config, "showLine": True, "showDot": False})
+    assert _ornament_counts(line_only)[0] > 5000
+
+
+def test_blur_start_moves_blur_boundary_inward():
+    base_config = {
+        "background": "#112233",
+        "base": "#102030",
+        "ring": "#FFFFFF",
+        "line": "#00CC88",
+        "center": "#FFEEDD",
+        "transparent": False,
+        "size": 512,
+        "blur": 8,
+    }
+    crisp = render_array({**base_config, "blur": 0, "blurStart": 0})
+    full = render_array({**base_config, "blurStart": 0})
+    shifted = render_array({**base_config, "blurStart": 40})
+    deeper = render_array({**base_config, "blurStart": 80})
+    single_slot = core.render_avatar({**base_config, "blur": 0, "blurStart": 80})
+
+    assert np.array_equal(single_slot.tobytes(), core.render_avatar({**base_config, "blur": 0, "blurStart": 0}).tobytes())
+    assert np.array_equal(shifted[..., 3], crisp[..., 3])   # 透明轮廓不受影响
+    assert np.array_equal(full[..., 3], crisp[..., 3])
+
+    yy, xx = np.mgrid[0:512, 0:512]
+    radius = np.hypot(xx + 0.5 - 256, yy + 0.5 - 256) / 0.5  # 换算到 1024 基准半径
+
+    # 柔焦起始点内移到 40px：外圈 478–498 完全保持清晰，默认从圆周开始则会模糊。
+    outer_band = (radius >= 478) & (radius <= 498)
+    assert np.array_equal(shifted[outer_band][:, :3], crisp[outer_band][:, :3])
+    assert not np.array_equal(full[outer_band][:, :3], crisp[outer_band][:, :3])
+
+    # 起始圈以内（细线附近的 448–462 环带）与从圆周开始的全柔焦结果一致；
+    # 继续内移到 80px 后，外围 434 以外保持清晰，40px 与 80px 在过渡区存在明确差异。
+    inner_band = (radius >= 448) & (radius <= 462)
+    assert np.array_equal(shifted[inner_band][:, :3], full[inner_band][:, :3])
+    assert not np.array_equal(shifted[inner_band][:, :3], crisp[inner_band][:, :3])
+    deep_band = (radius >= 434) & (radius <= 450)
+    assert np.array_equal(deeper[deep_band][:, :3], crisp[deep_band][:, :3])
+    assert not np.array_equal(deeper[deep_band][:, :3], shifted[deep_band][:, :3])
+    assert np.array_equal(deeper, deeper[:, ::-1, :])
+
+
 def test_preset_helper_and_default_config():
     cfg = core.preset_to_config("ink-navy")
     assert cfg["base"] == "#05132E"
@@ -238,7 +304,9 @@ def test_preset_helper_and_default_config():
     assert cfg["showLine"] is True
     assert cfg["showDot"] is False
     assert cfg["swapOrnaments"] is False
+    assert cfg["dotCount"] == core.DOT_COUNT
     assert cfg["blur"] == 0
+    assert cfg["blurStart"] == 0.0
     with pytest.raises(core.ConfigError):
         core.preset_to_config("does-not-exist")
 
@@ -253,10 +321,19 @@ def test_preset_helper_and_default_config():
         ({"showLine": "false"}, "showLine"),
         ({"showDot": 1}, "showDot"),
         ({"swapOrnaments": "true"}, "swapOrnaments"),
+        ({"dotCount": 23}, "dotCount"),
+        ({"dotCount": 181}, "dotCount"),
+        ({"dotCount": 72.5}, "dotCount"),
+        ({"dotCount": True}, "dotCount"),
         ({"blur": True}, "blur"),
         ({"blur": -1}, "blur"),
         ({"blur": 33}, "blur"),
         ({"blur": float("nan")}, "blur"),
+        ({"blurStart": -1}, "blurStart"),
+        ({"blurStart": 181}, "blurStart"),
+        ({"blurStart": "10"}, "blurStart"),
+        ({"blurStart": True}, "blurStart"),
+        ({"blurStart": float("inf")}, "blurStart"),
         ({"size": 64}, "size"),
         ({"size": 5000}, "size"),
         ({"size": 1024.5}, "size"),
@@ -279,8 +356,10 @@ def test_partial_config_is_filled_with_defaults():
     assert cfg["showLine"] is True
     assert cfg["showDot"] is False
     assert cfg["swapOrnaments"] is False
+    assert cfg["dotCount"] == 72
     assert cfg["size"] == 1024
     assert cfg["blur"] == 0.0
+    assert cfg["blurStart"] == 0.0
 
 
 def test_client_config_exposes_presets_and_geometry():
@@ -291,11 +370,18 @@ def test_client_config_exposes_presets_and_geometry():
     assert data["default"]["showLine"] is True
     assert data["default"]["showDot"] is False
     assert data["default"]["swapOrnaments"] is False
+    assert data["default"]["dotCount"] == 72
+    assert data["default"]["blurStart"] == 0.0
     assert data["geometry"]["R_EDGE"] == core.R_EDGE
     assert data["geometry"]["ORNAMENT_OUTER_MID"] == core.ORNAMENT_OUTER_MID
     assert data["geometry"]["ORNAMENT_INNER_MID"] == core.ORNAMENT_INNER_MID
     assert data["geometry"]["DOT_COUNT"] == core.DOT_COUNT
+    assert data["geometry"]["BLUR_START_FEATHER"] == core.BLUR_START_FEATHER
     assert data["limits"]["sizeOptions"] == [128, 256, 512, 1024, 2048, 4096]
+    assert data["limits"]["dotCountMin"] == 24
+    assert data["limits"]["dotCountMax"] == 180
+    assert data["limits"]["blurStartMin"] == 0
+    assert data["limits"]["blurStartMax"] == 180
     assert data["limits"]["sizeMin"] == 128
     # 返回的是副本，外部修改不会污染模块内部表
     data["presets"][0]["colors"]["base"] = "#000000"
