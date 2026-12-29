@@ -113,6 +113,37 @@
 
           <div class="layer-list" id="layerList" role="group" aria-label="图层列表"></div>
 
+          <div class="ornament-card ring-card" id="ringCard">
+            <div class="ornament-card__top">
+              <div class="ornament-card__title">
+                <strong>粗环结构</strong>
+                <span>显隐 · 环距 · 粗细</span>
+              </div>
+              <button class="switch switch--sm" id="ringToggle" type="button" role="switch" aria-checked="true" aria-label="显示粗环">
+                <span class="switch__thumb"></span>
+              </button>
+            </div>
+            <div class="ring-controls">
+              <div class="ring-control">
+                <div class="ornament-density__top">
+                  <label for="ringGapRange">距 Logo 边缘</label>
+                  <output class="value-badge value-badge--compact" id="ringGapValue" for="ringGapRange">16 px</output>
+                </div>
+                <input class="range" id="ringGapRange" type="range" min="0" max="20" step="1" value="16" aria-label="粗环内沿到中心圆底边缘的距离">
+                <div class="range-scale"><span>0 px</span><span>粗环内沿 → Logo</span><span id="ringGapMaxLabel">20 px</span></div>
+              </div>
+              <div class="ring-control">
+                <div class="ornament-density__top">
+                  <label for="ringWidthRange">粗环粗细</label>
+                  <output class="value-badge value-badge--compact" id="ringWidthValue" for="ringWidthRange">22 px</output>
+                </div>
+                <input class="range" id="ringWidthRange" type="range" min="4" max="26" step="1" value="22" aria-label="粗环粗细">
+                <div class="range-scale"><span>≥ 4 px</span><span>不细于细衬线</span><span id="ringWidthMaxLabel">26 px</span></div>
+              </div>
+            </div>
+            <p class="ornament-card__note" id="ringGeometryNote">外沿 R500 · 内沿 R478 · 环宽 22 px</p>
+          </div>
+
           <div class="ornament-card" id="ornamentCard">
             <div class="ornament-card__top">
               <div class="ornament-card__title">
@@ -148,7 +179,7 @@
                 </span>
                 <span class="ornament-option__copy">
                   <strong>圆点虚线</strong>
-                  <small>独立配色 · 可调渐变</small>
+                  <small>独立配色 · 渐变</small>
                 </span>
                 <button class="switch switch--sm" id="dotToggle" type="button" role="switch" aria-checked="false" aria-label="显示圆点虚线">
                   <span class="switch__thumb"></span>

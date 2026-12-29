@@ -76,6 +76,15 @@ d = s + p
 - `.focus-pad__pointer`（高亮落点）为圆形图形，保留 `50%`；`.picker__gradient`、`.pattern-grid`、`.focus-pad-row`、`.picker-slots` 均为无圆角布局容器，不参与嵌套计算。
 - `.picker-popover` 在内容超出视口时允许滚动，但通过 `scrollbar-width: none` 与 `::-webkit-scrollbar { display: none }` 隐藏原生滚动条，避免滚动条切穿 22px 圆角边；滚动能力（滚轮 / 触摸 / 键盘）保持不变。
 
+## 粗环结构卡片与开关修复（本次）
+
+| 嵌套对 / 组件 | 父 R | 描边 + 间距 | 判定与处理 |
+| --- | ---: | --- | --- |
+| `.panel` → `.ring-card`（新增粗环结构卡片，复用 `.ornament-card`） | 28px（移动端 24px） | 水平 20px + 1px = 21px（移动端 16px + 1px = 17px） | 与 `.ornament-card` / `.slider-card` 同层同形，保留 `--radius-control`（桌面 14px、移动端 12px），不新增大圆角子容器 |
+| `.ring-card` → `.ring-control`（环距 / 粗细两行） | — | — | 无底色、无描边的布局容器，不参与嵌套圆角计算；内部滑块与输出徽章沿用既有圆形滑块与 7px 徽章 |
+| `.ornament-card` → `.switch.switch--sm`（内圈装饰两个小开关） | — | — | 独立胶囊与圆形滑块，保留 `999px` 与 `50%`；本次用 `.switch.switch--sm` 提高优先级，修复被后声明 `.switch` 覆盖成 42×24 / 18px 滑块及位移 18px 的问题，恢复 34×20、14px 滑块、位移 14px |
+| `.ornament-option__copy` → `strong` / `small` | — | — | 文本自身不设圆角；增加 `max-width: 100%; overflow: hidden; text-overflow: ellipsis`，避免说明文字溢出文字盒压住开关 |
+
 ## 响应式圆角
 
 | 断点 | 父容器 | 父 R | 描边 + 内间距 | 计算 | 结果 |
@@ -92,3 +101,4 @@ d = s + p
 - 圆角变量与嵌套覆写：`static/css/style.css`（`:root` 的 `--radius-panel / --radius-nested / --radius-card / --radius-control / --radius-swatch / --radius-badge`，以及 `@media (max-width: 860px)` 覆盖）。
 - 自绘滚动条：`templates/index.html` 的 `.panel__scrollbar` 与 `static/js/app.js` 的 `computeScrollbar() / initScrollbars()`。
 - 预览缩放：`templates/index.html` 的 `.zoom-controls` 与 `static/js/app.js` 的 `applyView() / setZoom() / stepZoom() / resetView()`。
+- 粗环结构控件与内圈装饰开关：`templates/index.html` 的 `#ringCard` / `#ornamentCard`，`static/css/style.css` 的 `.ring-controls` / `.ring-control` / `.switch.switch--sm` / `.ornament-option__copy` 规则。

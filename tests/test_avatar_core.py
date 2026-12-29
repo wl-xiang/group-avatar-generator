@@ -284,6 +284,97 @@ def test_dot_circle_toggles_and_expands_to_hairline_slot_when_alone():
     assert none_outer == 0 and none_inner == 0
 
 
+def test_ring_can_be_hidden_and_inner_ornaments_expand_outward():
+    base_config = {
+        "background": "#112233",
+        "base": "#102030",
+        "ring": "#AA00BB",
+        "line": "#00CC88",
+        "dot": "#FF44AA",
+        "center": "#FFEEDD",
+        "transparent": False,
+        "showRing": True,
+        "showLine": True,
+        "showDot": True,
+        "size": 1024,
+    }
+    ring_on = render_array(base_config)
+    ring_off = render_array({**base_config, "showRing": False})
+
+    assert np.array_equal(ring_on[..., 3], ring_off[..., 3])  # 透明轮廓不变
+    # 粗环中部（R≈488.5）：显示时为环色，隐藏后露出圆底。
+    assert tuple(int(v) for v in ring_on[23, 512, :3]) == core.hex_to_rgb("#AA00BB")
+    assert tuple(int(v) for v in ring_off[23, 512, :3]) == core.hex_to_rgb("#102030")
+    # 粗环显示时：外圈细衬线 R≈463.5，内圈圆点 R≈451.5。
+    assert tuple(int(v) for v in ring_on[48, 512, :3]) == core.hex_to_rgb("#00CC88")
+    assert tuple(int(v) for v in ring_on[60, 512, :3]) == core.hex_to_rgb("#FF44AA")
+    # 粗环隐藏时：细衬线外沿贴到原粗环外沿 R500（中心 R497.5），圆点内退一个节距到 R485.5。
+    assert tuple(int(v) for v in ring_off[14, 512, :3]) == core.hex_to_rgb("#00CC88")
+    assert tuple(int(v) for v in ring_off[26, 512, :3]) == core.hex_to_rgb("#FF44AA")
+
+    cfg_off = core.normalize_config({**base_config, "showRing": False})
+    assert core.ornament_slots(cfg_off) == {"line": 497.5, "dot": 485.5}
+    assert core.ornament_slots({**cfg_off, "swapOrnaments": True}) == {"line": 485.5, "dot": 497.5}
+    assert core.ornament_slots({**cfg_off, "showLine": False}) == {"line": None, "dot": 497.5}
+    assert core.ornament_slots({**cfg_off, "showDot": False}) == {"line": 497.5, "dot": None}
+    assert core.ornament_slots({**cfg_off, "showLine": False, "showDot": False}) == {"line": None, "dot": None}
+
+
+def test_ring_hidden_expansion_uses_configured_ring_outer_radius_with_original_floor():
+    # 隐藏粗环且配置很窄时，外圈槽位仍不低于原细衬线位 R464，不会反而向内缩。
+    narrow = core.normalize_config({"showRing": False, "showLine": True, "showDot": False, "ringGap": 0, "ringWidth": 4})
+    assert core.ring_radii(narrow) == (462.0, 466.0)
+    assert core.ornament_slots(narrow)["line"] == core.ORNAMENT_OUTER_MID
+    # 配置较宽粗环并隐藏后，装饰外沿贴到该粗环外沿。
+    wide = core.normalize_config({"showRing": False, "showLine": True, "showDot": True, "ringGap": 8, "ringWidth": 34})
+    assert core.ring_radii(wide) == (470.0, 504.0)
+    assert core.ornament_slots(wide) == {"line": 501.5, "dot": 489.5}
+
+
+def test_ring_gap_and_width_move_ring_radii():
+    base_config = {
+        "background": "#112233",
+        "base": "#102030",
+        "ring": "#AA00BB",
+        "line": "#00CC88",
+        "dot": "#FF44AA",
+        "center": "#FFEEDD",
+        "transparent": False,
+        "showRing": True,
+        "showLine": False,
+        "showDot": False,
+        "size": 1024,
+    }
+    cfg = core.normalize_config({**base_config, "ringGap": 10, "ringWidth": 8})
+    assert cfg["ringGap"] == 10.0 and cfg["ringWidth"] == 8.0
+    assert core.ring_radii(cfg) == (472.0, 480.0)
+    arr = render_array({**base_config, "ringGap": 10, "ringWidth": 8})
+
+    assert tuple(int(v) for v in arr[36, 512, :3]) == core.hex_to_rgb("#AA00BB")  # R≈475.5 环内
+    assert tuple(int(v) for v in arr[30, 512, :3]) == core.hex_to_rgb("#102030")  # R≈481.5 环外
+    assert tuple(int(v) for v in arr[45, 512, :3]) == core.hex_to_rgb("#102030")  # R≈466.5 环距留白
+    assert tuple(int(v) for v in arr[60, 512, :3]) == core.hex_to_rgb("#FFEEDD")  # R≈451.5 中心圆底
+
+
+def test_ring_width_min_equals_hairline_and_band_sum_is_enforced():
+    assert core.RING_WIDTH_MIN == core.ORNAMENT_THICKNESS == 4
+    assert core.RING_WIDTH_DEFAULT == 22 and core.RING_GAP_DEFAULT == 16
+    assert core.ring_radii(core.DEFAULT_CONFIG) == (core.R_RING_IN, core.R_RING_OUT)
+    # 最小粗细等于细衬线宽度，合法；环距 0 + 环宽 42 占满可用径向带宽，合法。
+    assert core.normalize_config({"ringWidth": 4})["ringWidth"] == 4.0
+    max_cfg = core.normalize_config({"ringWidth": 42, "ringGap": 0})
+    assert core.ring_radii(max_cfg) == (core.R_GOLD_IN, core.R_EDGE)
+    assert core.normalize_config({"ringWidth": 4, "ringGap": 38})["ringGap"] == 38.0
+
+    thin = render_array({
+        "background": "#112233", "base": "#102030", "ring": "#AA00BB", "center": "#FFEEDD",
+        "transparent": False, "showRing": True, "showLine": False, "showDot": False,
+        "size": 1024, "ringGap": 0, "ringWidth": 4,
+    })
+    assert tuple(int(v) for v in thin[48, 512, :3]) == core.hex_to_rgb("#AA00BB")  # R≈463.5
+    assert tuple(int(v) for v in thin[52, 512, :3]) == core.hex_to_rgb("#FFEEDD")  # R≈459.5 进入中心
+
+
 def test_dot_ring_render_is_resolution_independent_and_blur_safe():
     config = {
         "background": "#112233",
@@ -383,10 +474,13 @@ def test_preset_helper_and_default_config():
     assert cfg["line"] == "#F0C84A"
     assert cfg["dot"] == "#F0C84A"
     assert cfg["transparent"] is True
+    assert cfg["showRing"] is True
     assert cfg["showLine"] is True
     assert cfg["showDot"] is False
     assert cfg["swapOrnaments"] is False
     assert cfg["dotCount"] == core.DOT_COUNT
+    assert cfg["ringWidth"] == core.RING_WIDTH_DEFAULT
+    assert cfg["ringGap"] == core.RING_GAP_DEFAULT
     assert cfg["blur"] == 0
     assert cfg["blurStart"] == 0.0
     with pytest.raises(core.ConfigError):
@@ -402,9 +496,21 @@ def test_preset_helper_and_default_config():
         ({"dot": "cyan"}, "dot"),
         ({"dot": "#12345"}, "dot"),
         ({"transparent": "yes"}, "transparent"),
+        ({"showRing": "yes"}, "showRing"),
+        ({"showRing": 1}, "showRing"),
         ({"showLine": "false"}, "showLine"),
         ({"showDot": 1}, "showDot"),
         ({"swapOrnaments": "true"}, "swapOrnaments"),
+        ({"ringWidth": 3}, "ringWidth"),
+        ({"ringWidth": 43}, "ringWidth"),
+        ({"ringWidth": True}, "ringWidth"),
+        ({"ringWidth": "22"}, "ringWidth"),
+        ({"ringWidth": float("inf")}, "ringWidth"),
+        ({"ringGap": -1}, "ringGap"),
+        ({"ringGap": 39}, "ringGap"),
+        ({"ringGap": "16"}, "ringGap"),
+        ({"ringGap": float("nan")}, "ringGap"),
+        ({"ringWidth": 30, "ringGap": 20}, "之和"),
         ({"dotCount": 23}, "dotCount"),
         ({"dotCount": 181}, "dotCount"),
         ({"dotCount": 72.5}, "dotCount"),
@@ -453,10 +559,13 @@ def test_partial_config_is_filled_with_defaults():
     assert cfg["dot"] == "#00FF00"
     assert cfg["base"] == core.DEFAULT_CONFIG["base"]
     assert cfg["transparent"] is True
+    assert cfg["showRing"] is True
     assert cfg["showLine"] is True
     assert cfg["showDot"] is False
     assert cfg["swapOrnaments"] is False
     assert cfg["dotCount"] == 72
+    assert cfg["ringWidth"] == 22.0
+    assert cfg["ringGap"] == 16.0
     assert cfg["size"] == 1024
     assert cfg["blur"] == 0.0
     assert cfg["blurStart"] == 0.0
@@ -495,6 +604,9 @@ def test_client_config_exposes_presets_and_geometry():
     assert data["default"]["dot"] == data["default"]["line"]
     assert [layer["key"] for layer in data["layers"]] == ["background", "base", "ring", "line", "dot", "center"]
     assert data["default"]["transparent"] is True
+    assert data["default"]["showRing"] is True
+    assert data["default"]["ringWidth"] == 22.0
+    assert data["default"]["ringGap"] == 16.0
     assert data["default"]["showLine"] is True
     assert data["default"]["showDot"] is False
     assert data["default"]["swapOrnaments"] is False
@@ -515,6 +627,14 @@ def test_client_config_exposes_presets_and_geometry():
     assert data["geometry"]["DOT_COUNT"] == core.DOT_COUNT
     assert data["geometry"]["BLUR_START_FEATHER"] == core.BLUR_START_FEATHER
     assert data["geometry"]["STRIPE_PERIOD"] == core.STRIPE_PERIOD
+    assert data["geometry"]["RING_WIDTH_DEFAULT"] == 22
+    assert data["geometry"]["RING_GAP_DEFAULT"] == 16
+    assert data["geometry"]["RADIAL_BAND"] == 42
+    assert data["limits"]["ringWidthMin"] == 4
+    assert data["limits"]["ringWidthMax"] == 42
+    assert data["limits"]["ringGapMin"] == 0
+    assert data["limits"]["ringGapMax"] == 38
+    assert data["limits"]["ringBand"] == 42
     assert data["limits"]["sizeOptions"] == [128, 256, 512, 1024, 2048, 4096]
     assert data["limits"]["dotCountMin"] == 24
     assert data["limits"]["dotCountMax"] == 180

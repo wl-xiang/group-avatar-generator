@@ -45,6 +45,15 @@ const el = {
   zoomValue: $('zoomValue'),
   layerList: $('layerList'),
   transparentToggle: $('transparentToggle'),
+  ringCard: $('ringCard'),
+  ringToggle: $('ringToggle'),
+  ringGapRange: $('ringGapRange'),
+  ringGapValue: $('ringGapValue'),
+  ringGapMaxLabel: $('ringGapMaxLabel'),
+  ringWidthRange: $('ringWidthRange'),
+  ringWidthValue: $('ringWidthValue'),
+  ringWidthMaxLabel: $('ringWidthMaxLabel'),
+  ringGeometryNote: $('ringGeometryNote'),
   lineToggle: $('lineToggle'),
   dotToggle: $('dotToggle'),
   dotDensityRow: $('dotDensityRow'),
@@ -238,10 +247,13 @@ function createDefaultState() {
   return {
     background: defaults.background,
     transparent: defaults.transparent,
+    showRing: defaults.showRing,
     showLine: defaults.showLine,
     showDot: defaults.showDot,
     swapOrnaments: defaults.swapOrnaments,
     dotCount: defaults.dotCount,
+    ringWidth: defaults.ringWidth,
+    ringGap: defaults.ringGap,
     gradients: cloneGradients(defaults.gradients, defaults),
     base: defaults.base,
     ring: defaults.ring,
@@ -280,7 +292,7 @@ function sanitizeState(raw) {
   }
   // 旧版状态没有独立 dot 字段：圆点沿用细衬线颜色，保持原有外观。
   if (!rawHasDot) clean.dot = clean.line;
-  for (const key of ['transparent', 'showLine', 'showDot', 'swapOrnaments']) {
+  for (const key of ['transparent', 'showRing', 'showLine', 'showDot', 'swapOrnaments']) {
     if (typeof raw[key] === 'boolean') clean[key] = raw[key];
   }
   if (raw.gradients && typeof raw.gradients === 'object') {
@@ -295,6 +307,16 @@ function sanitizeState(raw) {
 
   if (typeof raw.dotCount === 'number' && Number.isFinite(raw.dotCount)) {
     clean.dotCount = Math.round(clamp(raw.dotCount, limits.dotCountMin, limits.dotCountMax));
+  }
+  if (typeof raw.ringGap === 'number' && Number.isFinite(raw.ringGap)) {
+    clean.ringGap = Math.round(clamp(raw.ringGap, limits.ringGapMin, limits.ringGapMax));
+  }
+  if (typeof raw.ringWidth === 'number' && Number.isFinite(raw.ringWidth)) {
+    clean.ringWidth = Math.round(clamp(raw.ringWidth, limits.ringWidthMin, limits.ringWidthMax));
+  }
+  // 环距 + 环宽不能超过可用径向带宽；旧状态或异常值优先收窄环宽，保证不低于细衬线宽度。
+  if (clean.ringGap + clean.ringWidth > limits.ringBand) {
+    clean.ringWidth = Math.max(limits.ringWidthMin, limits.ringBand - clean.ringGap);
   }
   if (typeof raw.blur === 'number' && Number.isFinite(raw.blur)) {
     clean.blur = Math.round(clamp(raw.blur, limits.blurMin, limits.avatarBlurUiMax));
@@ -347,10 +369,13 @@ function avatarConfig() {
   return {
     background: state.background,
     transparent: state.transparent,
+    showRing: state.showRing,
     showLine: state.showLine,
     showDot: state.showDot,
     swapOrnaments: state.swapOrnaments,
     dotCount: state.dotCount,
+    ringWidth: state.ringWidth,
+    ringGap: state.ringGap,
     gradients: cloneGradients(state.gradients, state),
     base: state.base,
     ring: state.ring,
@@ -363,11 +388,22 @@ function avatarConfig() {
 }
 
 function getOrnamentOrderText() {
-  const { showLine, showDot, swapOrnaments } = state;
-  if (!showLine && !showDot) return '两项均已隐藏';
-  if (!showLine) return '仅圆点虚线：外撑至原细衬线位';
-  if (!showDot) return '仅细衬线：位于外圈原位';
-  return swapOrnaments ? '外圈 圆点虚线 · 内圈 细衬线' : '外圈 细衬线 · 内圈 圆点虚线';
+  const { showRing, showLine, showDot, swapOrnaments } = state;
+  if (!showLine && !showDot) return showRing ? '两项均已隐藏' : '粗环与两项装饰均已隐藏';
+  const prefix = showRing ? '' : '粗环已隐藏 · 装饰向外延展：';
+  if (!showLine) return `${prefix}仅圆点虚线${showRing ? '外撑至原细衬线位' : '位于外圈'}`;
+  if (!showDot) return `${prefix}仅细衬线${showRing ? '位于外圈原位' : '位于外圈'}`;
+  return `${prefix}${swapOrnaments ? '外圈 圆点虚线 · 内圈 细衬线' : '外圈 细衬线 · 内圈 圆点虚线'}`;
+}
+
+function formatRadius(value) {
+  const n = Number(value);
+  return Number.isInteger(n) ? String(n) : n.toFixed(1);
+}
+
+function currentRingGeometry() {
+  const inner = geometry.R_GOLD_IN + state.ringGap;
+  return { inner, outer: inner + state.ringWidth };
 }
 
 /* --------------------------------------------------------------------------
@@ -419,10 +455,13 @@ function renderPresetGrid() {
       drawAvatar(mini, {
         ...preset.colors,
         transparent: false,
+        showRing: true,
         showLine: true,
         showDot: false,
         swapOrnaments: false,
         dotCount: defaults.dotCount,
+        ringWidth: defaults.ringWidth,
+        ringGap: defaults.ringGap,
         blur: 0,
         blurStart: 0,
       }, geometry);
@@ -837,6 +876,32 @@ function applyState(options = {}) {
 
   el.previewFrame.classList.toggle('is-transparent', state.transparent);
   el.transparentToggle.setAttribute('aria-checked', String(state.transparent));
+
+  el.ringToggle.setAttribute('aria-checked', String(state.showRing));
+  el.ringCard.classList.toggle('is-hidden-ring', !state.showRing);
+  const ringMaxGap = Math.max(limits.ringGapMin, limits.ringBand - state.ringWidth);
+  const ringMaxWidth = Math.max(limits.ringWidthMin, limits.ringBand - state.ringGap);
+  el.ringGapRange.min = String(limits.ringGapMin);
+  el.ringGapRange.max = String(ringMaxGap);
+  el.ringGapRange.value = String(state.ringGap);
+  el.ringGapValue.textContent = `${state.ringGap} px`;
+  if (el.ringGapMaxLabel) el.ringGapMaxLabel.textContent = `${ringMaxGap} px`;
+  setRangeFill(el.ringGapRange, ringMaxGap > limits.ringGapMin
+    ? ((state.ringGap - limits.ringGapMin) / (ringMaxGap - limits.ringGapMin)) * 100
+    : 100);
+  el.ringWidthRange.min = String(limits.ringWidthMin);
+  el.ringWidthRange.max = String(ringMaxWidth);
+  el.ringWidthRange.value = String(state.ringWidth);
+  el.ringWidthValue.textContent = `${state.ringWidth} px`;
+  if (el.ringWidthMaxLabel) el.ringWidthMaxLabel.textContent = `${ringMaxWidth} px`;
+  setRangeFill(el.ringWidthRange, ringMaxWidth > limits.ringWidthMin
+    ? ((state.ringWidth - limits.ringWidthMin) / (ringMaxWidth - limits.ringWidthMin)) * 100
+    : 100);
+  const ringRadii = currentRingGeometry();
+  el.ringGeometryNote.textContent = state.showRing
+    ? `外沿 R${formatRadius(ringRadii.outer)} · 内沿 R${formatRadius(ringRadii.inner)} · 环宽 ${state.ringWidth} px`
+    : `粗环已隐藏 · 内圈装饰外延至 R${formatRadius(ringRadii.outer)}`;
+  el.ringCard.title = state.showRing ? '关闭后内圈装饰会自动向外延展' : '开启粗环后内圈装饰回到原位';
 
   el.lineToggle.setAttribute('aria-checked', String(state.showLine));
   el.dotToggle.setAttribute('aria-checked', String(state.showDot));
@@ -1683,6 +1748,23 @@ function bindEvents() {
   el.transparentToggle.addEventListener('click', () => {
     state.transparent = !state.transparent;
     applyState();
+  });
+
+  el.ringToggle.addEventListener('click', () => {
+    state.showRing = !state.showRing;
+    applyState();
+  });
+
+  el.ringGapRange.addEventListener('input', () => {
+    const maxGap = Math.max(limits.ringGapMin, limits.ringBand - state.ringWidth);
+    state.ringGap = Math.round(clamp(Number(el.ringGapRange.value), limits.ringGapMin, maxGap));
+    applyState({ pickerSync: 'preserve', skipPickerReposition: true });
+  });
+
+  el.ringWidthRange.addEventListener('input', () => {
+    const maxWidth = Math.max(limits.ringWidthMin, limits.ringBand - state.ringGap);
+    state.ringWidth = Math.round(clamp(Number(el.ringWidthRange.value), limits.ringWidthMin, maxWidth));
+    applyState({ pickerSync: 'preserve', skipPickerReposition: true });
   });
 
   el.lineToggle.addEventListener('click', () => {

@@ -927,33 +927,42 @@ a {
 }
 
 .ornament-option__copy strong {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
   font-size: 10.5px;
   font-weight: 600;
   line-height: 1.3;
   color: var(--text);
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .ornament-option__copy small {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
   font-size: 8.5px;
   line-height: 1.3;
   color: var(--text-3);
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.switch--sm {
+/* 提高选择器优先级，避免被后声明的基础 .switch 规则覆盖尺寸与滑块位移。 */
+.switch.switch--sm {
   width: 34px;
   height: 20px;
 }
 
-.switch--sm .switch__thumb {
+.switch.switch--sm .switch__thumb {
   top: 2px;
   left: 2px;
   width: 14px;
   height: 14px;
 }
 
-.switch--sm[aria-checked="true"] .switch__thumb {
+.switch.switch--sm[aria-checked="true"] .switch__thumb {
   transform: translateX(14px);
 }
 
@@ -996,6 +1005,29 @@ a {
 
 .ornament-density .range-scale {
   margin-top: 0;
+}
+
+/* 粗环结构：显隐、距 Logo 边缘距离、粗细 */
+.ring-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.ring-control .range {
+  height: 18px;
+  margin-top: 4px;
+}
+
+.ring-control .range-scale {
+  margin-top: 0;
+}
+
+.ring-card.is-hidden-ring .ornament-card__title strong {
+  color: var(--text-2);
 }
 
 .range:disabled {

@@ -45,16 +45,43 @@ function strokeRing(ctx, cx, cy, radius, width, paint) {
   ctx.stroke();
 }
 
-/** 与 avatar_core.ornament_slots 保持一致：仅一项时自动占外圈，两项时按 swapOrnaments 对调。 */
+function clampNumber(value, min, max, fallback) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+/** 与 avatar_core.ring_radii 保持一致：in = R_GOLD_IN + ringGap，out = in + ringWidth。 */
+function getRingGeometry(config, geometry) {
+  const band = Number(geometry.RADIAL_BAND ?? 42);
+  const minWidth = Number(geometry.RING_WIDTH_MIN ?? geometry.ORNAMENT_THICKNESS ?? 4);
+  const defaultWidth = Number(geometry.RING_WIDTH_DEFAULT ?? 22);
+  const defaultGap = Number(geometry.RING_GAP_DEFAULT ?? 16);
+  const gap = clampNumber(config.ringGap, Number(geometry.RING_GAP_MIN ?? 0), Math.max(0, band - minWidth), defaultGap);
+  const width = clampNumber(config.ringWidth, minWidth, Math.max(minWidth, band - gap), defaultWidth);
+  const inner = geometry.R_GOLD_IN + gap;
+  return { show: config.showRing !== false, gap, width, inner, outer: inner + width };
+}
+
+/** 与 avatar_core.ornament_slots 保持一致：粗环隐藏时内圈装饰整体向外延展到粗环外沿。 */
 function getOrnamentSlots(config, geometry) {
   const visible = [];
   if (config.showLine !== false) visible.push('line');
   if (config.showDot === true) visible.push('dot');
   if (config.swapOrnaments === true) visible.reverse();
 
+  const ring = getRingGeometry(config, geometry);
+  let outerMid = geometry.ORNAMENT_OUTER_MID;
+  let innerMid = geometry.ORNAMENT_INNER_MID;
+  if (!ring.show) {
+    const half = Math.max(geometry.ORNAMENT_THICKNESS, geometry.DOT_DIAMETER) / 2;
+    outerMid = Math.max(geometry.ORNAMENT_OUTER_MID, ring.outer - half);
+    innerMid = outerMid - (geometry.ORNAMENT_PITCH ?? (geometry.ORNAMENT_THICKNESS + geometry.ORNAMENT_GAP));
+  }
+
   const slots = { line: null, dot: null };
   visible.forEach((key, index) => {
-    slots[key] = index === 0 ? geometry.ORNAMENT_OUTER_MID : geometry.ORNAMENT_INNER_MID;
+    slots[key] = index === 0 ? outerMid : innerMid;
   });
   return slots;
 }
@@ -208,7 +235,7 @@ function getBlurLayerCanvas(width, height) {
 /**
  * 在 canvas 上绘制头像打底。
  * @param {HTMLCanvasElement} canvas 正方形画布（内部像素尺寸可任意）
- * @param {object} config 包含六个颜色、gradients、transparent、showLine、showDot、swapOrnaments、dotCount、blur、blurStart
+ * @param {object} config 包含六个颜色、gradients、transparent、showRing、showLine、showDot、swapOrnaments、ringWidth、ringGap、dotCount、blur、blurStart
  * @param {object} geometry 来自后端 client_config.geometry
  */
 export function drawAvatar(canvas, config, geometry) {
@@ -222,8 +249,9 @@ export function drawAvatar(canvas, config, geometry) {
   const cy = height / 2;
 
   const rEdge = geometry.R_EDGE * scale;
-  const rRingMid = ((geometry.R_RING_OUT + geometry.R_RING_IN) / 2) * scale;
-  const ringWidth = (geometry.R_RING_OUT - geometry.R_RING_IN) * scale;
+  const ring = getRingGeometry(config, geometry);
+  const rRingMid = ((ring.inner + ring.outer) / 2) * scale;
+  const ringWidth = ring.width * scale;
   const rCenter = geometry.R_GOLD_IN * scale;
 
   ctx.save();
@@ -241,7 +269,9 @@ export function drawAvatar(canvas, config, geometry) {
   const drawLayers = (target, ox, oy) => {
     fillCircle(target, ox, oy, rEdge, getLayerPaint(target, 'base', config, geometry, ox, oy, scale));
     fillCircle(target, ox, oy, rCenter, getLayerPaint(target, 'center', config, geometry, ox, oy, scale));
-    strokeRing(target, ox, oy, rRingMid, ringWidth, getLayerPaint(target, 'ring', config, geometry, ox, oy, scale));
+    if (ring.show) {
+      strokeRing(target, ox, oy, rRingMid, ringWidth, getLayerPaint(target, 'ring', config, geometry, ox, oy, scale));
+    }
     drawOrnaments(target, ox, oy, scale, config, geometry);
   };
 

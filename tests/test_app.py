@@ -41,6 +41,14 @@ def test_index_renders_workspace(client):
     assert 'id="zoomInBtn"' in html
     assert 'id="zoomFitBtn"' in html
     assert 'class="panel__scrollbar"' in html
+    assert 'id="ringCard"' in html
+    assert 'id="ringToggle"' in html
+    assert 'id="ringGapRange"' in html
+    assert 'id="ringGapValue"' in html
+    assert 'id="ringWidthRange"' in html
+    assert 'id="ringWidthValue"' in html
+    assert 'id="ringGeometryNote"' in html
+    assert "粗环结构" in html
     assert 'id="ornamentCard"' in html
     assert 'id="lineToggle"' in html
     assert 'id="dotToggle"' in html
@@ -138,6 +146,35 @@ def test_render_accepts_dot_density_and_blur_start(client):
     full_blur = np.asarray(core.render_avatar({**payload, "blurStart": 0}))
     shifted_blur = np.asarray(core.render_avatar({**payload, "blurStart": 60}))
     assert not np.array_equal(full_blur, shifted_blur)
+
+
+def test_render_accepts_ring_options_and_hidden_expansion(client):
+    payload = {
+        "size": 256,
+        "showRing": True,
+        "showLine": True,
+        "showDot": True,
+        "ringWidth": 22,
+        "ringGap": 16,
+    }
+    response = client.post("/api/render", json=payload)
+    assert response.status_code == 200
+    visible = np.asarray(Image.open(io.BytesIO(response.data)).convert("RGBA"))
+    assert np.array_equal(visible, np.asarray(core.render_avatar(payload)))
+
+    hidden_payload = {**payload, "showRing": False}
+    hidden_resp = client.post("/api/render", json=hidden_payload)
+    assert hidden_resp.status_code == 200
+    hidden = np.asarray(Image.open(io.BytesIO(hidden_resp.data)).convert("RGBA"))
+    assert np.array_equal(hidden, np.asarray(core.render_avatar(hidden_payload)))
+    assert not np.array_equal(visible, hidden)
+
+    moved_payload = {**payload, "ringGap": 6, "ringWidth": 10}
+    moved_resp = client.post("/api/render", json=moved_payload)
+    assert moved_resp.status_code == 200
+    moved = np.asarray(Image.open(io.BytesIO(moved_resp.data)).convert("RGBA"))
+    assert np.array_equal(moved, np.asarray(core.render_avatar(moved_payload)))
+    assert not np.array_equal(visible, moved)
 
 
 def test_render_accepts_gradient_options(client):
@@ -248,6 +285,13 @@ def test_render_small_sizes(client, size):
         {"dotCount": 23},
         {"dotCount": 181},
         {"dotCount": 72.5},
+        {"showRing": "yes"},
+        {"ringWidth": 3},
+        {"ringWidth": 43},
+        {"ringWidth": True},
+        {"ringGap": -1},
+        {"ringGap": 39},
+        {"ringWidth": 30, "ringGap": 20},
         {"gradients": "rainbow"},
         {"gradients": {"glow": {"enabled": True}}},
         {"gradients": {"base": {"pattern": "diamond"}}},

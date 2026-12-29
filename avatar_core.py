@@ -5,10 +5,11 @@
 
 * 画布背景（圆外区域，默认透明）
 * 圆底（R 504 的整圆底色，同时构成最外细边与粗环之间的窄带）
-* 粗环（R 478–500）
-* 细衬线（外圈原位 R 462–466，可用开关显示/隐藏）
-* 圆点虚线（独立配色，可独立开关；与细衬线同时显示时位于内圈
-  R 452 中心线，仅它显示时自动外撑到原细衬线位 R 464 中心线）
+* 粗环（默认 R 478–500；可显隐，环内沿 = 462 + ringGap、外沿 = 内沿 + ringWidth，
+  ringWidth 不得细于细衬线 4px，且 ringGap + ringWidth ≤ 42）
+* 细衬线与圆点虚线（独立配色、可独立开关；粗环显示时默认占据外圈 R 464
+  与内圈 R 452 中心线，仅一项时自动外撑到外圈；粗环隐藏时整体向外延展：
+  最外侧装饰外缘对齐到粗环外沿且不低于 R464，内圈再向内退一个节距）
 * 中心圆底（r < 462，留给 Logo）
 
 每个图层除单色外还支持独立的双色渐变（线性 / 径向 / 锥形 / 斜纹），
@@ -42,9 +43,9 @@ BLACK = (0, 0, 0)
 WHITE = (255, 255, 255)
 
 COLOR_KEYS = ("background", "base", "ring", "line", "dot", "center")
-BOOLEAN_KEYS = ("transparent", "showLine", "showDot", "swapOrnaments")
+BOOLEAN_KEYS = ("transparent", "showRing", "showLine", "showDot", "swapOrnaments")
 INT_KEYS = ("dotCount",)
-NUMBER_KEYS = ("blur", "blurStart")
+NUMBER_KEYS = ("blur", "blurStart", "ringWidth", "ringGap")
 CONFIG_KEYS = frozenset((*COLOR_KEYS, *BOOLEAN_KEYS, *INT_KEYS, *NUMBER_KEYS, "gradients", "size"))
 
 GRADIENT_KEYS = ("enabled", "color2", "pattern", "angle", "focusX", "focusY")
@@ -85,6 +86,17 @@ DOT_COUNT_MIN = 24
 DOT_COUNT_MAX = 180
 DOT_DIAMETER = 5.0
 
+# 粗环几何（1024 基准画布，随输出尺寸等比缩放）。
+# 默认：内沿 478、外沿 500，与原始脚本完全一致；环内沿到中心圆底边缘（R=462）的距离为 16px。
+RING_WIDTH_DEFAULT = R_RING_OUT - R_RING_IN   # 22：粗环粗细默认值
+RING_GAP_DEFAULT = R_RING_IN - R_GOLD_IN      # 16：粗环内沿到中心圆底（Logo）边缘的默认距离
+RADIAL_BAND = R_EDGE - R_GOLD_IN              # 42：从 Logo 边缘到最外边缘的可用径向带宽
+RING_WIDTH_MIN = ORNAMENT_THICKNESS           # 4：粗环不能比细衬线更细
+RING_WIDTH_MAX = RADIAL_BAND                  # 42（环距为 0 时占满可用带宽）
+RING_GAP_MIN = 0.0
+RING_GAP_MAX = RADIAL_BAND - RING_WIDTH_MIN   # 38
+RING_OUTER_CLEARANCE = 4.0                    # 默认粗环外沿与 R_EDGE 的留白（504 - 500）
+
 # 几何顺序与 RING_* 命名保持直观：从外到内。
 GEOMETRY = {
     "SIZE": SIZE,
@@ -92,10 +104,18 @@ GEOMETRY = {
     "R_EDGE": R_EDGE,
     "R_RING_OUT": R_RING_OUT,
     "R_RING_IN": R_RING_IN,
+    "RING_WIDTH_DEFAULT": RING_WIDTH_DEFAULT,
+    "RING_GAP_DEFAULT": RING_GAP_DEFAULT,
+    "RING_WIDTH_MIN": RING_WIDTH_MIN,
+    "RING_WIDTH_MAX": RING_WIDTH_MAX,
+    "RING_GAP_MIN": RING_GAP_MIN,
+    "RING_GAP_MAX": RING_GAP_MAX,
+    "RADIAL_BAND": RADIAL_BAND,
     "R_GOLD_OUT": R_GOLD_OUT,
     "R_GOLD_IN": R_GOLD_IN,
     "ORNAMENT_THICKNESS": ORNAMENT_THICKNESS,
     "ORNAMENT_GAP": ORNAMENT_GAP,
+    "ORNAMENT_PITCH": ORNAMENT_PITCH,
     "ORNAMENT_OUTER_MID": ORNAMENT_OUTER_MID,
     "ORNAMENT_INNER_MID": ORNAMENT_INNER_MID,
     "DOT_COUNT": DOT_COUNT,
@@ -158,10 +178,13 @@ DEFAULT_CONFIG: dict[str, Any] = {
     **copy.deepcopy(PRESETS[0]["colors"]),
     "gradients": copy.deepcopy(PRESETS[0]["gradients"]),
     "transparent": True,
+    "showRing": True,
     "showLine": True,
     "showDot": False,
     "swapOrnaments": False,
     "dotCount": DOT_COUNT,
+    "ringWidth": RING_WIDTH_DEFAULT,
+    "ringGap": RING_GAP_DEFAULT,
     "blur": 0,
     "blurStart": 0.0,
     "size": SIZE,
@@ -170,7 +193,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
 LAYERS = [
     {"key": "background", "name": "画布背景", "en": "CANVAS", "desc": "圆外区域，可设为透明"},
     {"key": "base", "name": "圆底", "en": "BASE", "desc": "外沿细边与环间留白"},
-    {"key": "ring", "name": "粗环", "en": "OUTER RING", "desc": "22px 主视觉粗环"},
+    {"key": "ring", "name": "粗环", "en": "OUTER RING", "desc": "主视觉粗环，可显隐、调距与调宽"},
     {"key": "line", "name": "细衬线", "en": "HAIRLINE", "desc": "4px 细实线，可独立配色"},
     {"key": "dot", "name": "圆点虚线", "en": "DOT RING", "desc": "沿圆周排布的圆点，独立配色"},
     {"key": "center", "name": "中心圆底", "en": "CORE", "desc": "留给 Logo 的大面积底色"},
@@ -208,10 +231,13 @@ def preset_to_config(preset_id: str) -> dict[str, Any]:
                 **copy.deepcopy(preset["colors"]),
                 "gradients": copy.deepcopy(preset["gradients"]),
                 "transparent": True,
+                "showRing": True,
                 "showLine": True,
                 "showDot": False,
                 "swapOrnaments": False,
                 "dotCount": DOT_COUNT,
+                "ringWidth": RING_WIDTH_DEFAULT,
+                "ringGap": RING_GAP_DEFAULT,
                 "blur": 0,
                 "blurStart": 0.0,
                 "size": SIZE,
@@ -329,6 +355,8 @@ def normalize_config(raw: Mapping[str, Any] | None = None) -> dict[str, Any]:
     for key, lower, upper in (
         ("blur", BLUR_MIN, BLUR_MAX),
         ("blurStart", BLUR_START_MIN, BLUR_START_MAX),
+        ("ringWidth", RING_WIDTH_MIN, RING_WIDTH_MAX),
+        ("ringGap", RING_GAP_MIN, RING_GAP_MAX),
     ):
         if key not in raw:
             continue
@@ -341,7 +369,24 @@ def normalize_config(raw: Mapping[str, Any] | None = None) -> dict[str, Any]:
             raise ConfigError(f"{key} 需在 {lower:g}–{upper:g} 之间")
         cfg[key] = float(value)
 
+    if cfg["ringGap"] + cfg["ringWidth"] > RADIAL_BAND + 1e-9:
+        raise ConfigError(
+            f"ringWidth 与 ringGap 之和不能超过 {RADIAL_BAND:g}"
+            f"（当前 {cfg['ringWidth']:g} + {cfg['ringGap']:g} = {cfg['ringWidth'] + cfg['ringGap']:g}）"
+        )
+
     return cfg
+
+
+def ring_radii(cfg: Mapping[str, Any]) -> tuple[float, float]:
+    """返回粗环的 (内沿半径, 外沿半径)，1024 基准 px。
+
+    内沿 = 中心圆底（Logo）边缘 R_GOLD_IN + ringGap；
+    外沿 = 内沿 + ringWidth。默认值得到 (478, 500)。
+    """
+    inner = R_GOLD_IN + float(cfg.get("ringGap", RING_GAP_DEFAULT))
+    outer = inner + float(cfg.get("ringWidth", RING_WIDTH_DEFAULT))
+    return inner, outer
 
 
 # ---------------------------------------------------------------------------
@@ -457,9 +502,10 @@ def _axis(size: int, center: float, scale: float, dtype: type) -> np.ndarray:
 def ornament_slots(cfg: Mapping[str, Any]) -> dict[str, float | None]:
     """返回细衬线与圆点虚线各自的中心线半径（1024 基准 px）。
 
-    可见装饰按顺序占据外圈（原细衬线位 R=464）与内圈（R=452）两个槽位：
-    只显示一项时它始终外撑占外圈；两项都显示时按 ``swapOrnaments`` 决定
-    谁在外、谁在内。
+    粗环显示时：可见装饰占据外圈（原细衬线位 R=464）与内圈（R=452）；
+    粗环隐藏时：内圈装饰整体向外延展，最外侧装饰的外缘对齐到粗环的
+    外沿 ``ring_out``（且不低于原外圈中心线 R=464），内圈再向内退一个节距。
+    只显示一项时它始终占最外槽位；两项都显示时按 ``swapOrnaments`` 决定内外。
     """
     visible: list[str] = []
     if cfg.get("showLine", True):
@@ -469,9 +515,17 @@ def ornament_slots(cfg: Mapping[str, Any]) -> dict[str, float | None]:
     if cfg.get("swapOrnaments", False):
         visible.reverse()
 
+    if cfg.get("showRing", True):
+        outer_mid, inner_mid = ORNAMENT_OUTER_MID, ORNAMENT_INNER_MID
+    else:
+        _, ring_out = ring_radii(cfg)
+        ornament_half = max(ORNAMENT_THICKNESS, DOT_DIAMETER) / 2.0
+        outer_mid = max(ORNAMENT_OUTER_MID, ring_out - ornament_half)
+        inner_mid = outer_mid - ORNAMENT_PITCH
+
     slots: dict[str, float | None] = {"line": None, "dot": None}
     for index, key in enumerate(visible):
-        slots[key] = ORNAMENT_OUTER_MID if index == 0 else ORNAMENT_INNER_MID
+        slots[key] = outer_mid if index == 0 else inner_mid
     return slots
 
 
@@ -581,12 +635,14 @@ def _layers_image(size: int, cfg: Mapping[str, Any]) -> tuple[np.ndarray, np.nda
         else:
             _blend_inplace(img, center_rgb, cov)
 
-    cov = ring_cover(r, R_RING_IN, R_RING_OUT)
-    if ring_grad is not None:
-        t = _gradient_scalar(ring_grad["pattern"], ring_grad, u, v, dtype)
-        _blend_gradient_inplace(img, ring, hex_to_rgb(ring_grad["color2"]), t, cov)
-    else:
-        _blend_inplace(img, ring, cov)
+    if cfg.get("showRing", True):
+        ring_in, ring_out = ring_radii(cfg)
+        cov = ring_cover(r, ring_in, ring_out)
+        if ring_grad is not None:
+            t = _gradient_scalar(ring_grad["pattern"], ring_grad, u, v, dtype)
+            _blend_gradient_inplace(img, ring, hex_to_rgb(ring_grad["color2"]), t, cov)
+        else:
+            _blend_inplace(img, ring, cov)
 
     slots = ornament_slots(cfg)
     line_color2 = hex_to_rgb(line_grad["color2"]) if line_grad is not None else None
@@ -715,6 +771,13 @@ def client_config() -> dict[str, Any]:
             "blurStartMax": BLUR_START_MAX,
             "dotCountMin": DOT_COUNT_MIN,
             "dotCountMax": DOT_COUNT_MAX,
+            "ringWidthMin": RING_WIDTH_MIN,
+            "ringWidthMax": RING_WIDTH_MAX,
+            "ringWidthDefault": RING_WIDTH_DEFAULT,
+            "ringGapMin": RING_GAP_MIN,
+            "ringGapMax": RING_GAP_MAX,
+            "ringGapDefault": RING_GAP_DEFAULT,
+            "ringBand": RADIAL_BAND,
             "gradientAngleMin": GRADIENT_ANGLE_MIN,
             "gradientAngleMax": GRADIENT_ANGLE_MAX,
             "gradientFocusMin": GRADIENT_FOCUS_MIN,
