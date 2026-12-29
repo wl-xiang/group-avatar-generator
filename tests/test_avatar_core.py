@@ -334,6 +334,21 @@ def test_preset_helper_and_default_config():
         ({"blurStart": "10"}, "blurStart"),
         ({"blurStart": True}, "blurStart"),
         ({"blurStart": float("inf")}, "blurStart"),
+        ({"gradients": "yes"}, "gradients"),
+        ({"gradients": {"glow": {"enabled": True}}}, "未知图层"),
+        ({"gradients": {"base": "red"}}, "gradients.base"),
+        ({"gradients": {"base": {"unknown": 1}}}, "未知配置项"),
+        ({"gradients": {"base": {"enabled": "yes"}}}, "gradients.base.enabled"),
+        ({"gradients": {"base": {"color2": "red"}}}, "gradients.base.color2"),
+        ({"gradients": {"base": {"pattern": "diamond"}}}, "gradients.base.pattern"),
+        ({"gradients": {"base": {"angle": -1}}}, "gradients.base.angle"),
+        ({"gradients": {"base": {"angle": 361}}}, "gradients.base.angle"),
+        ({"gradients": {"base": {"angle": "90"}}}, "gradients.base.angle"),
+        ({"gradients": {"base": {"angle": True}}}, "gradients.base.angle"),
+        ({"gradients": {"base": {"angle": float("nan")}}}, "gradients.base.angle"),
+        ({"gradients": {"base": {"focusX": -0.1}}}, "gradients.base.focusX"),
+        ({"gradients": {"base": {"focusY": 1.01}}}, "gradients.base.focusY"),
+        ({"gradients": {"base": {"focusX": "0.5"}}}, "gradients.base.focusX"),
         ({"size": 64}, "size"),
         ({"size": 5000}, "size"),
         ({"size": 1024.5}, "size"),
@@ -360,6 +375,32 @@ def test_partial_config_is_filled_with_defaults():
     assert cfg["size"] == 1024
     assert cfg["blur"] == 0.0
     assert cfg["blurStart"] == 0.0
+    assert set(cfg["gradients"]) == set(core.COLOR_KEYS)
+    assert all(entry["enabled"] is False for entry in cfg["gradients"].values())
+
+
+def test_partial_gradient_config_is_filled_with_defaults():
+    cfg = core.normalize_config({
+        "gradients": {
+            "base": {"enabled": True, "color2": "#123456", "pattern": "radial", "angle": 45, "focusX": 0.25},
+        },
+    })
+    assert cfg["gradients"]["base"] == {
+        "enabled": True,
+        "color2": "#123456",
+        "pattern": "radial",
+        "angle": 45.0,
+        "focusX": 0.25,
+        "focusY": 0.5,
+    }
+    assert cfg["gradients"]["ring"] == {
+        "enabled": False,
+        "color2": core.DEFAULT_CONFIG["ring"],
+        "pattern": "linear",
+        "angle": 135.0,
+        "focusX": 0.5,
+        "focusY": 0.5,
+    }
 
 
 def test_client_config_exposes_presets_and_geometry():
@@ -372,17 +413,216 @@ def test_client_config_exposes_presets_and_geometry():
     assert data["default"]["swapOrnaments"] is False
     assert data["default"]["dotCount"] == 72
     assert data["default"]["blurStart"] == 0.0
+    assert set(data["default"]["gradients"]) == set(core.COLOR_KEYS)
+    assert all(entry["enabled"] is False for entry in data["default"]["gradients"].values())
+    assert all(
+        data["default"]["gradients"][key]["color2"] == data["default"][key]
+        for key in core.COLOR_KEYS
+    )
+    assert [item["id"] for item in data["gradientPatterns"]] == ["linear", "radial", "conic", "stripes"]
+    assert all("name" in item and "desc" in item for item in data["gradientPatterns"])
+    assert [item["usesAngle"] for item in data["gradientPatterns"]] == [True, False, True, True]
     assert data["geometry"]["R_EDGE"] == core.R_EDGE
     assert data["geometry"]["ORNAMENT_OUTER_MID"] == core.ORNAMENT_OUTER_MID
     assert data["geometry"]["ORNAMENT_INNER_MID"] == core.ORNAMENT_INNER_MID
     assert data["geometry"]["DOT_COUNT"] == core.DOT_COUNT
     assert data["geometry"]["BLUR_START_FEATHER"] == core.BLUR_START_FEATHER
+    assert data["geometry"]["STRIPE_PERIOD"] == core.STRIPE_PERIOD
     assert data["limits"]["sizeOptions"] == [128, 256, 512, 1024, 2048, 4096]
     assert data["limits"]["dotCountMin"] == 24
     assert data["limits"]["dotCountMax"] == 180
     assert data["limits"]["blurStartMin"] == 0
     assert data["limits"]["blurStartMax"] == 180
+    assert data["limits"]["gradientAngleMin"] == 0
+    assert data["limits"]["gradientAngleMax"] == 360
+    assert data["limits"]["gradientFocusMin"] == 0
+    assert data["limits"]["gradientFocusMax"] == 1
+    assert data["limits"]["stripePeriod"] == core.STRIPE_PERIOD
     assert data["limits"]["sizeMin"] == 128
     # 返回的是副本，外部修改不会污染模块内部表
     data["presets"][0]["colors"]["base"] = "#000000"
+    data["default"]["gradients"]["base"]["enabled"] = True
     assert core.PRESETS[0]["colors"]["base"] == "#05132E"
+    assert core.DEFAULT_CONFIG["gradients"]["base"]["enabled"] is False
+
+
+def test_default_and_preset_gradients_are_disabled_and_follow_colors():
+    cfg = core.preset_to_config("ink-navy")
+    assert all(entry["enabled"] is False for entry in cfg["gradients"].values())
+    assert cfg["gradients"]["base"]["color2"] == cfg["base"]
+    assert cfg["gradients"]["ring"]["color2"] == cfg["ring"]
+    for preset in core.PRESETS:
+        assert set(preset["gradients"]) == set(core.COLOR_KEYS)
+        for key in core.COLOR_KEYS:
+            assert preset["gradients"][key]["enabled"] is False
+            assert preset["gradients"][key]["color2"] == preset["colors"][key]
+
+
+def _gradient_config(pattern, *, angle=90.0, fx=0.5, fy=0.5, color2="#000000"):
+    return {
+        "background": "#000000",
+        "base": "#FFFFFF",
+        "ring": "#FFFFFF",
+        "line": "#000000",
+        "center": "#000000",
+        "transparent": True,
+        "showLine": False,
+        "showDot": False,
+        "size": 512,
+        "gradients": {
+            "base": {
+                "enabled": True,
+                "color2": color2,
+                "pattern": pattern,
+                "angle": angle,
+                "focusX": fx,
+                "focusY": fy,
+            },
+        },
+    }
+
+
+def _band_sample(arr, canvas_angle_deg, size=512, radius=235):
+    """采样圆底环带（半径 470/1024）上的像素；角度沿用 Canvas 约定（0° 向右、90° 向下）。"""
+    angle = np.deg2rad(canvas_angle_deg)
+    x = int(round(size / 2 + radius * np.cos(angle)))
+    y = int(round(size / 2 + radius * np.sin(angle)))
+    return tuple(int(v) for v in arr[y, x, :3])
+
+
+@pytest.mark.parametrize("layer", core.COLOR_KEYS)
+def test_each_layer_supports_two_color_gradient(layer):
+    solid_config = {"size": 512, "transparent": False if layer == "background" else True}
+    solid = render_array(solid_config)
+    gradient = render_array({
+        **solid_config,
+        "gradients": {layer: {"enabled": True, "color2": "#FF00FF"}},
+    })
+    diff = np.any(gradient[..., :3] != solid[..., :3], axis=-1)
+    assert int(diff.sum()) > 100
+    assert np.array_equal(gradient[..., 3], solid[..., 3])  # 渐变不改变轮廓 alpha
+
+
+def test_gradient_with_same_primary_and_secondary_matches_solid():
+    solid = render_array({"size": 512, "transparent": False})
+    same = render_array({
+        "size": 512,
+        "transparent": False,
+        "gradients": {
+            "background": {"enabled": True, "color2": "#000000", "pattern": "radial"},
+            "base": {"enabled": True, "color2": "#05132E", "pattern": "linear"},
+            "ring": {"enabled": True, "color2": "#FFFFFF", "pattern": "conic"},
+            "line": {"enabled": True, "color2": "#F0C84A", "pattern": "stripes"},
+            "center": {"enabled": True, "color2": "#05132E", "pattern": "radial"},
+        },
+    })
+    assert np.array_equal(same, solid)
+
+
+def test_linear_gradient_direction_and_highlight_position():
+    # 90° 指向右：右侧/左侧为辅色黑，上下为高亮主色白；0° 指向下则相反（上下辅色、左右主色）。
+    angle_90 = render_array(_gradient_config("linear", angle=90))
+    right, down, left, up = (
+        _band_sample(angle_90, 0)[0],
+        _band_sample(angle_90, 90)[0],
+        _band_sample(angle_90, 180)[0],
+        _band_sample(angle_90, 270)[0],
+    )
+    assert right < 50 and left < 50
+    assert down > 220 and up > 220
+
+    angle_0 = render_array(_gradient_config("linear", angle=0))
+    right0, down0, left0, up0 = (
+        _band_sample(angle_0, 0)[0],
+        _band_sample(angle_0, 90)[0],
+        _band_sample(angle_0, 180)[0],
+        _band_sample(angle_0, 270)[0],
+    )
+    assert right0 > 220 and left0 > 220
+    assert down0 < 50 and up0 < 50
+
+    # 高亮位置从中心左移到 X=20% 后，左侧环带变亮、右侧变暗。
+    shifted = render_array(_gradient_config("linear", angle=90, fx=0.2, fy=0.5))
+    assert _band_sample(shifted, 180)[0] > 180
+    assert _band_sample(shifted, 0)[0] < 60
+    assert not np.array_equal(shifted, angle_90)
+
+
+def test_radial_gradient_centers_on_highlight_position():
+    centered = render_array(_gradient_config("radial", fx=0.5, fy=0.5))
+    samples = [_band_sample(centered, deg)[0] for deg in range(0, 360, 45)]
+    assert max(samples) - min(samples) <= 3  # 高亮居中时整个圆底环带等亮
+
+    shifted = render_array(_gradient_config("radial", fx=0.25, fy=0.5))
+    near_left = _band_sample(shifted, 180)[0]
+    far_right = _band_sample(shifted, 0)[0]
+    assert near_left > 180
+    assert far_right < 70
+    assert near_left - far_right > 130
+
+
+def test_conic_gradient_rotates_with_direction_and_focus():
+    c90 = render_array(_gradient_config("conic", angle=90))
+    assert _band_sample(c90, 0)[0] > 240 and _band_sample(c90, 180)[0] < 20
+    mid_up = _band_sample(c90, 270)[0]
+    mid_down = _band_sample(c90, 90)[0]
+    assert 100 <= mid_up <= 155 and 100 <= mid_down <= 155
+
+    c0 = render_array(_gradient_config("conic", angle=0))
+    assert _band_sample(c0, 270)[0] > 240 and _band_sample(c0, 90)[0] < 20
+    assert not np.array_equal(c0, c90)
+
+    shifted = render_array(_gradient_config("conic", angle=90, fx=0.25, fy=0.3))
+    assert not np.array_equal(shifted, c90)
+
+
+def test_stripes_gradient_repeats_along_direction():
+    arr = render_array(_gradient_config("stripes", angle=90))
+    profile = [_band_sample(arr, deg)[0] for deg in range(0, 360, 3)]
+    assert max(profile) > 230
+    assert min(profile) < 80
+    # 周期约为 0.24 个画布宽度，整圈环带应出现多次明暗起伏，而不是单调渐变。
+    peaks = sum(1 for i in range(1, len(profile) - 1) if profile[i] > profile[i - 1] + 12 and profile[i] >= profile[i + 1] + 12)
+    valleys = sum(1 for i in range(1, len(profile) - 1) if profile[i] < profile[i - 1] - 12 and profile[i] <= profile[i + 1] - 12)
+    assert peaks >= 2 and valleys >= 2
+    assert not np.array_equal(arr, render_array(_gradient_config("linear", angle=90)))
+
+
+def test_gradient_works_with_hairline_dots_blur_and_other_sizes():
+    config = {
+        "size": 1024,
+        "showLine": True,
+        "showDot": True,
+        "dotCount": 48,
+        "blur": 8,
+        "blurStart": 24,
+        "gradients": {
+            "line": {"enabled": True, "color2": "#FF00FF", "pattern": "conic", "angle": 60, "focusX": 0.5, "focusY": 0.5},
+            "ring": {"enabled": True, "color2": "#00FFFF", "pattern": "stripes", "angle": 0},
+            "center": {"enabled": True, "color2": "#00FF88", "pattern": "radial", "focusX": 0.3, "focusY": 0.7},
+        },
+    }
+    gradient = render_array(config)
+    solid = render_array({**config, "gradients": {}})
+    assert gradient.shape == (1024, 1024, 4)
+    assert not np.array_equal(gradient, solid)
+    assert np.array_equal(gradient[..., 3], solid[..., 3])
+
+    small = core.render_avatar({**config, "size": 128})
+    assert small.size == (128, 128)
+
+
+def test_gradient_render_at_4096_keeps_peak_memory_bounded():
+    # 4096 走 float32 路径；单个径向渐变也应能正常完成并产生平滑变化。
+    image = core.render_avatar({
+        "size": 4096,
+        "transparent": True,
+        "gradients": {
+            "base": {"enabled": True, "color2": "#1E4AA8", "pattern": "radial", "focusX": 0.3, "focusY": 0.3},
+        },
+    })
+    assert image.size == (4096, 4096)
+    arr = np.asarray(image)
+    top = arr[168, 2048, :3]
+    right = arr[2048, 3940, :3]
+    assert not np.array_equal(top, right)

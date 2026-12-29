@@ -11,7 +11,9 @@
   R 452 中心线，仅它显示时自动外撑到原细衬线位 R 464 中心线）
 * 中心圆底（r < 462，留给 Logo）
 
-细衬线与圆点虚线支持对调内外位置；当五个图层取默认值、且柔焦为 0 时，
+每个图层除单色外还支持独立的双色渐变（线性 / 径向 / 锥形 / 斜纹），
+可配置渐变方向角与高亮位置；默认全部关闭。
+细衬线与圆点虚线支持对调内外位置；当五个图层取默认值（单色）、且柔焦为 0 时，
 圆内像素与原脚本逐像素一致。
 """
 from __future__ import annotations
@@ -42,7 +44,21 @@ COLOR_KEYS = ("background", "base", "ring", "line", "center")
 BOOLEAN_KEYS = ("transparent", "showLine", "showDot", "swapOrnaments")
 INT_KEYS = ("dotCount",)
 NUMBER_KEYS = ("blur", "blurStart")
-CONFIG_KEYS = frozenset((*COLOR_KEYS, *BOOLEAN_KEYS, *INT_KEYS, *NUMBER_KEYS, "size"))
+CONFIG_KEYS = frozenset((*COLOR_KEYS, *BOOLEAN_KEYS, *INT_KEYS, *NUMBER_KEYS, "gradients", "size"))
+
+GRADIENT_KEYS = ("enabled", "color2", "pattern", "angle", "focusX", "focusY")
+GRADIENT_PATTERNS = (
+    {"id": "linear", "name": "线性", "desc": "线性光带：主色亮带经过高亮位置，沿方向角向两侧渐隐为辅色。", "usesAngle": True},
+    {"id": "radial", "name": "径向", "desc": "径向光晕：以高亮位置为中心，主色向外扩散到辅色。", "usesAngle": False},
+    {"id": "conic", "name": "锥形", "desc": "锥形旋光：围绕高亮位置，沿方向角在亮部主色与暗部辅色间对称旋转。", "usesAngle": True},
+    {"id": "stripes", "name": "斜纹", "desc": "重复斜纹：主色亮带经过高亮位置，沿方向角重复柔和的双色条纹。", "usesAngle": True},
+)
+GRADIENT_PATTERN_IDS = tuple(item["id"] for item in GRADIENT_PATTERNS)
+GRADIENT_ANGLE_MIN = 0.0
+GRADIENT_ANGLE_MAX = 360.0
+GRADIENT_FOCUS_MIN = 0.0
+GRADIENT_FOCUS_MAX = 1.0
+STRIPE_PERIOD = 0.24   # 斜纹周期：1024 基准画布的归一化边长比例
 
 SIZE_MIN = 128
 SIZE_MAX = 4096
@@ -84,23 +100,41 @@ GEOMETRY = {
     "DOT_COUNT": DOT_COUNT,
     "DOT_DIAMETER": DOT_DIAMETER,
     "BLUR_START_FEATHER": BLUR_START_FEATHER,
+    "STRIPE_PERIOD": STRIPE_PERIOD,
 }
 
 # ---------------------------------------------------------------------------
 # 2. 预设：沿用 generate_demo.py 的 STYLES，拆成五个图层色
 # ---------------------------------------------------------------------------
+def _default_gradients(colors: Mapping[str, str]) -> dict[str, dict[str, Any]]:
+    """每个图层默认关闭渐变；辅色先回落到该图层主色，避免空值。"""
+    return {
+        key: {
+            "enabled": False,
+            "color2": colors[key],
+            "pattern": "linear",
+            "angle": 135.0,
+            "focusX": 0.5,
+            "focusY": 0.5,
+        }
+        for key in COLOR_KEYS
+    }
+
+
 def _solid_preset(pid, name, base, ring, line, *, bg="#000000", tag=""):
+    colors = {
+        "background": bg,
+        "base": base,
+        "ring": ring,
+        "line": line,
+        "center": base,
+    }
     return {
         "id": pid,
         "name": name,
         "tag": tag,
-        "colors": {
-            "background": bg,
-            "base": base,
-            "ring": ring,
-            "line": line,
-            "center": base,
-        },
+        "colors": colors,
+        "gradients": _default_gradients(colors),
     }
 
 
@@ -120,6 +154,7 @@ PRESETS = [
 DEFAULT_PRESET_ID = "ink-navy"
 DEFAULT_CONFIG: dict[str, Any] = {
     **copy.deepcopy(PRESETS[0]["colors"]),
+    "gradients": copy.deepcopy(PRESETS[0]["gradients"]),
     "transparent": True,
     "showLine": True,
     "showDot": False,
@@ -168,6 +203,7 @@ def preset_to_config(preset_id: str) -> dict[str, Any]:
         if preset["id"] == preset_id:
             return {
                 **copy.deepcopy(preset["colors"]),
+                "gradients": copy.deepcopy(preset["gradients"]),
                 "transparent": True,
                 "showLine": True,
                 "showDot": False,
@@ -178,6 +214,54 @@ def preset_to_config(preset_id: str) -> dict[str, Any]:
                 "size": SIZE,
             }
     raise ConfigError(f"未知预设：{preset_id}")
+
+
+def _normalize_gradients(raw: Any, defaults: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """校验每个图层的双色渐变配置，未提供的图层/字段自动补齐。"""
+    if not isinstance(raw, Mapping):
+        raise ConfigError("gradients 必须是按图层名组织的对象")
+    unknown_layers = sorted(set(raw) - set(COLOR_KEYS))
+    if unknown_layers:
+        raise ConfigError(f"gradients 包含未知图层：{', '.join(unknown_layers)}")
+
+    result = copy.deepcopy(dict(defaults))
+    for layer_key, entry in raw.items():
+        if not isinstance(entry, Mapping):
+            raise ConfigError(f"gradients.{layer_key} 必须是对象")
+        unknown_fields = sorted(set(entry) - set(GRADIENT_KEYS))
+        if unknown_fields:
+            raise ConfigError(f"gradients.{layer_key} 包含未知配置项：{', '.join(unknown_fields)}")
+
+        target = result[layer_key]
+        prefix = f"gradients.{layer_key}"
+
+        if "enabled" in entry:
+            if not isinstance(entry["enabled"], bool):
+                raise ConfigError(f"{prefix}.enabled 必须是布尔值")
+            target["enabled"] = entry["enabled"]
+        if "color2" in entry:
+            target["color2"] = normalize_hex(entry["color2"], f"{prefix}.color2")
+        if "pattern" in entry:
+            pattern = entry["pattern"]
+            if pattern not in GRADIENT_PATTERN_IDS:
+                raise ConfigError(f"{prefix}.pattern 需为 {' / '.join(GRADIENT_PATTERN_IDS)} 之一")
+            target["pattern"] = pattern
+        for field, lower, upper in (
+            ("angle", GRADIENT_ANGLE_MIN, GRADIENT_ANGLE_MAX),
+            ("focusX", GRADIENT_FOCUS_MIN, GRADIENT_FOCUS_MAX),
+            ("focusY", GRADIENT_FOCUS_MIN, GRADIENT_FOCUS_MAX),
+        ):
+            if field not in entry:
+                continue
+            value = entry[field]
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ConfigError(f"{prefix}.{field} 必须是数字")
+            if not math.isfinite(float(value)):
+                raise ConfigError(f"{prefix}.{field} 必须是有限数字")
+            if not lower <= float(value) <= upper:
+                raise ConfigError(f"{prefix}.{field} 需在 {lower:g}–{upper:g} 之间")
+            target[field] = float(value)
+    return result
 
 
 def normalize_config(raw: Mapping[str, Any] | None = None) -> dict[str, Any]:
@@ -199,6 +283,9 @@ def normalize_config(raw: Mapping[str, Any] | None = None) -> dict[str, Any]:
     for key in COLOR_KEYS:
         if key in raw:
             cfg[key] = normalize_hex(raw[key], key)
+
+    if "gradients" in raw:
+        cfg["gradients"] = _normalize_gradients(raw["gradients"], DEFAULT_CONFIG["gradients"])
 
     for key in BOOLEAN_KEYS:
         if key in raw:
@@ -262,6 +349,90 @@ def _blend_inplace(img: np.ndarray, color: tuple[int, int, int], cov: np.ndarray
         band += np.float32(color[channel] * cov) if img.dtype == np.float32 else color[channel] * cov
 
 
+def _gradient_scalar(
+    pattern: str,
+    grad: Mapping[str, Any],
+    u: np.ndarray,
+    v: np.ndarray,
+    dtype: type,
+) -> np.ndarray:
+    """计算归一化渐变进度 t（0 = 主色/高亮，1 = 辅色），形状为 (len(v), len(u))。
+
+    坐标系为整个 1024 基准画布的归一化坐标 [0, 1] × [0, 1]；
+    ``angle`` 沿用 CSS 线性渐变约定：0° 向上、90° 向右、180° 向下。
+    四种花纹与前端 Canvas 预览保持同一数学定义。
+    """
+    angle = math.radians(float(grad["angle"]))
+    vx = dtype(math.sin(angle))
+    vy = dtype(-math.cos(angle))
+    fx = float(grad["focusX"])
+    fy = float(grad["focusY"])
+    dx = u[None, :] - dtype(fx)
+    dy = v[:, None] - dtype(fy)
+    zero = dtype(0.0)
+    one = dtype(1.0)
+
+    if pattern == "radial":
+        dist = np.sqrt(dx * dx + dy * dy)
+        extent = max(math.hypot(cx - fx, cy - fy) for cx, cy in ((0, 0), (1, 0), (0, 1), (1, 1)))
+        return np.clip(dist / dtype(max(extent, 1e-6)), zero, one).astype(dtype, copy=False)
+
+    if pattern == "conic":
+        s = dx * vx + dy * vy
+        dist = np.sqrt(dx * dx + dy * dy)
+        denom = np.maximum(dist, dtype(1e-12))
+        cos_val = np.clip(s / denom, -1.0, 1.0)
+        t = np.arccos(cos_val) * dtype(1.0 / math.pi)
+        t = np.where(dist > dtype(1e-9), t, zero)
+        return t.astype(dtype, copy=False)
+
+    s = dx * vx + dy * vy
+    if pattern == "stripes":
+        phase = s / dtype(STRIPE_PERIOD)
+        frac = phase - np.floor(phase)
+        t = np.where(frac <= 0.5, frac * 2.0, (1.0 - frac) * 2.0)
+        return t.astype(dtype, copy=False)
+
+    # linear：以高亮位置为中心、沿方向角对称的线性光带。
+    extent = max(
+        abs((cx - fx) * float(vx) + (cy - fy) * float(vy))
+        for cx, cy in ((0, 0), (1, 0), (0, 1), (1, 1))
+    )
+    return np.clip(np.abs(s) / dtype(max(extent, 1e-6)), zero, one).astype(dtype, copy=False)
+
+
+def _fill_gradient_inplace(
+    img: np.ndarray,
+    color_a: tuple[int, int, int],
+    color_b: tuple[int, int, int],
+    t: np.ndarray,
+) -> None:
+    """用双色渐变铺满 ``img`` 的 RGB 通道。"""
+    for channel in range(3):
+        delta = color_b[channel] - color_a[channel]
+        if delta == 0:
+            img[..., channel] = color_a[channel]
+        else:
+            img[..., channel] = color_a[channel] + delta * t
+
+
+def _blend_gradient_inplace(
+    img: np.ndarray,
+    color_a: tuple[int, int, int],
+    color_b: tuple[int, int, int],
+    t: np.ndarray,
+    cov: np.ndarray,
+) -> None:
+    """把双色渐变按覆盖率 ``cov`` 叠到 ``img`` 上（逐通道原地计算）。"""
+    inv = 1.0 - cov
+    for channel in range(3):
+        band = img[..., channel]
+        band *= inv
+        delta = color_b[channel] - color_a[channel]
+        source = color_a[channel] + delta * t if delta != 0 else color_a[channel]
+        band += source * cov
+
+
 def _axis(size: int, center: float, scale: float, dtype: type) -> np.ndarray:
     return ((np.arange(size, dtype=dtype) + dtype(0.5) - dtype(center)) / dtype(scale)).astype(dtype, copy=False)
 
@@ -296,16 +467,22 @@ def _draw_dot_ring(
     color: tuple[int, int, int],
     dtype: type,
     count: int,
+    *,
+    gradient: Mapping[str, Any] | None = None,
+    color2: tuple[int, int, int] | None = None,
+    u: np.ndarray | None = None,
+    v: np.ndarray | None = None,
 ) -> None:
     """沿半径 ``radius`` 的圆周绘制 ``count`` 个等距解析圆点（圆点虚线）。
 
     每个点按解析覆盖率叠到局部像素窗口，避免在 4096 尺寸下构造整张
-    临时覆盖率矩阵；颜色与细衬线一致。
+    临时覆盖率矩阵；颜色与细衬线一致，细衬线开启双色渐变时圆点同步渐变。
     """
     dot_radius = DOT_DIAMETER / 2.0
     extent_px = (dot_radius + 0.5) * scale
     pixel_dtype = np.float32 if dtype is np.float32 else np.float64
     rgb = (np.float32(color[0]), np.float32(color[1]), np.float32(color[2])) if pixel_dtype is np.float32 else color
+    use_gradient = gradient is not None and color2 is not None and u is not None and v is not None
 
     for index in range(count):
         angle = (2.0 * math.pi * index) / count
@@ -325,6 +502,11 @@ def _draw_dot_ring(
         cov = np.clip(dot_radius - dist + 0.5, 0.0, 1.0).astype(pixel_dtype, copy=False)
 
         region = img[y0:y1, x0:x1, :]
+        if use_gradient:
+            t = _gradient_scalar(gradient["pattern"], gradient, u[x0:x1], v[y0:y1], pixel_dtype)
+            _blend_gradient_inplace(region, color, color2, t, cov)
+            continue
+
         inv = 1.0 - cov
         for channel in range(3):
             band = region[..., channel]
@@ -347,22 +529,61 @@ def _layers_image(size: int, cfg: Mapping[str, Any]) -> tuple[np.ndarray, np.nda
     ring = hex_to_rgb(cfg["ring"])
     line = hex_to_rgb(cfg["line"])
     center_rgb = hex_to_rgb(cfg["center"])
+    gradients = cfg["gradients"]
+
+    def gradient_of(key: str) -> Mapping[str, Any] | None:
+        grad = gradients[key]
+        return grad if grad.get("enabled") else None
+
+    base_grad = gradient_of("base")
+    center_grad = gradient_of("center")
+    ring_grad = gradient_of("ring")
+    line_grad = gradient_of("line")
+    need_uv = any(g is not None for g in (base_grad, center_grad, ring_grad, line_grad))
+    if need_uv:
+        u = (np.arange(size, dtype=dtype) + dtype(0.5)) / dtype(size)
+        v = u
+    else:
+        u = v = None
 
     img = np.empty((size, size, 3), dtype=dtype)
-    img[:] = base
+    if base_grad is not None:
+        t = _gradient_scalar(base_grad["pattern"], base_grad, u, v, dtype)
+        _fill_gradient_inplace(img, base, hex_to_rgb(base_grad["color2"]), t)
+    else:
+        img[:] = base
 
-    # 中心圆底先铺在最下层；与圆底同色时跳过以保证与原始脚本逐位一致。
-    if center_rgb != base:
-        _blend_inplace(img, center_rgb, disk_cover(r, R_GOLD_IN))
+    # 中心圆底先铺在最下层；与纯色圆底同色时跳过以保证与原始脚本逐位一致。
+    if center_grad is not None or base_grad is not None or center_rgb != base:
+        cov = disk_cover(r, R_GOLD_IN)
+        if center_grad is not None:
+            t = _gradient_scalar(center_grad["pattern"], center_grad, u, v, dtype)
+            _blend_gradient_inplace(img, center_rgb, hex_to_rgb(center_grad["color2"]), t, cov)
+        else:
+            _blend_inplace(img, center_rgb, cov)
 
-    _blend_inplace(img, ring, ring_cover(r, R_RING_IN, R_RING_OUT))
+    cov = ring_cover(r, R_RING_IN, R_RING_OUT)
+    if ring_grad is not None:
+        t = _gradient_scalar(ring_grad["pattern"], ring_grad, u, v, dtype)
+        _blend_gradient_inplace(img, ring, hex_to_rgb(ring_grad["color2"]), t, cov)
+    else:
+        _blend_inplace(img, ring, cov)
 
     slots = ornament_slots(cfg)
+    line_color2 = hex_to_rgb(line_grad["color2"]) if line_grad is not None else None
     if slots["line"] is not None:
         mid = slots["line"]
-        _blend_inplace(img, line, ring_cover(r, mid - ORNAMENT_THICKNESS / 2.0, mid + ORNAMENT_THICKNESS / 2.0))
+        cov = ring_cover(r, mid - ORNAMENT_THICKNESS / 2.0, mid + ORNAMENT_THICKNESS / 2.0)
+        if line_grad is not None:
+            t = _gradient_scalar(line_grad["pattern"], line_grad, u, v, dtype)
+            _blend_gradient_inplace(img, line, line_color2, t, cov)
+        else:
+            _blend_inplace(img, line, cov)
     if slots["dot"] is not None:
-        _draw_dot_ring(img, size, center, scale, slots["dot"], line, dtype, cfg["dotCount"])
+        _draw_dot_ring(
+            img, size, center, scale, slots["dot"], line, dtype, cfg["dotCount"],
+            gradient=line_grad, color2=line_color2, u=u, v=v,
+        )
 
     alpha = disk_cover(r, R_EDGE)
     return img, alpha, r
@@ -422,11 +643,24 @@ def render_avatar(
         rgba[..., 3] = np.rint(alpha * 255.0).astype(np.uint8)
     else:
         bg = hex_to_rgb(cfg["background"])
-        out = np.empty_like(img)
-        inv_alpha = 1.0 - alpha
-        for channel in range(3):
-            out[..., channel] = img[..., channel] * alpha + bg[channel] * inv_alpha
-        rgba[..., :3] = np.rint(np.clip(out, 0.0, 255.0)).astype(np.uint8)
+        bg_grad = cfg["gradients"]["background"]
+        not_transparent = 1.0 - alpha
+        if bg_grad["enabled"]:
+            dtype = img.dtype.type
+            u = (np.arange(out_size, dtype=dtype) + dtype(0.5)) / dtype(out_size)
+            t = _gradient_scalar(bg_grad["pattern"], bg_grad, u, u, dtype)
+            bg2 = hex_to_rgb(bg_grad["color2"])
+            out = np.empty_like(img)
+            for channel in range(3):
+                delta = bg2[channel] - bg[channel]
+                bg_source = bg[channel] + delta * t if delta != 0 else bg[channel]
+                out[..., channel] = img[..., channel] * alpha + bg_source * not_transparent
+            rgba[..., :3] = np.rint(np.clip(out, 0.0, 255.0)).astype(np.uint8)
+        else:
+            out = np.empty_like(img)
+            for channel in range(3):
+                out[..., channel] = img[..., channel] * alpha + bg[channel] * not_transparent
+            rgba[..., :3] = np.rint(np.clip(out, 0.0, 255.0)).astype(np.uint8)
         rgba[..., 3] = 255
 
     return Image.fromarray(rgba)
@@ -449,6 +683,7 @@ def client_config() -> dict[str, Any]:
         "presets": copy.deepcopy(PRESETS),
         "default": copy.deepcopy(DEFAULT_CONFIG),
         "layers": copy.deepcopy(LAYERS),
+        "gradientPatterns": copy.deepcopy(list(GRADIENT_PATTERNS)),
         "geometry": dict(GEOMETRY),
         "limits": {
             "sizeOptions": list(SIZE_OPTIONS),
@@ -460,6 +695,11 @@ def client_config() -> dict[str, Any]:
             "blurStartMax": BLUR_START_MAX,
             "dotCountMin": DOT_COUNT_MIN,
             "dotCountMax": DOT_COUNT_MAX,
+            "gradientAngleMin": GRADIENT_ANGLE_MIN,
+            "gradientAngleMax": GRADIENT_ANGLE_MAX,
+            "gradientFocusMin": GRADIENT_FOCUS_MIN,
+            "gradientFocusMax": GRADIENT_FOCUS_MAX,
+            "stripePeriod": STRIPE_PERIOD,
             "avatarBlurUiMax": AVATAR_BLUR_UI_MAX,
             "glassBlurDefault": GLASS_BLUR_DEFAULT,
             "glassBlurMax": GLASS_BLUR_MAX,

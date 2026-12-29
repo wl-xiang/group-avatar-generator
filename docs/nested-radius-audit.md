@@ -61,6 +61,21 @@ d = s + p
 | `.ornament-card` → `.mini-btn`（对调）、`.ornament-option` → `.switch--sm` | — | — | 独立胶囊 / 开关，保留 `999px` 与 `50%` 圆形滑块 |
 | `.token-strip` → `.token-chip` | 18px | 水平 7px / 垂直 8px | 非等距且 chip 当前无底色与描边，保留 `12px` |
 
+## 双色渐变面板新增控件（本次）
+
+| 嵌套对（父 → 子） | 父 R | 描边 | 内间距 | d | 区间判定 | 修改前 r（独立 B） | 修改后 r | 短边上限 |
+| --- | ---: | ---: | --- | ---: | --- | ---: | ---: | ---: |
+| `.picker-popover` → `.picker-slot`（主色/辅色槽） | 22px | 1px | 水平 16px | 17px | `0.5R < d ≤ 1.25R`（11–27.5） | —（新增，初稿 10px） | **11px**（`0.5R`） | 17px |
+| `.picker-popover` → `.focus-pad`（高亮位置方盘） | 22px | 1px | 水平 16px | 17px | `0.5R < d ≤ 1.25R`（11–27.5） | —（新增，初稿 12px） | **11px**（`0.5R`） | 39px |
+| `.picker-slot` → `.picker-slot__swatch` | 11px | 1px | 四边 5px | 6px | `0.5R < d ≤ 1.25R`（5.5–13.75） | —（新增，初稿 6px） | **6px** | 11px |
+
+说明：
+
+- `.picker-slot` / `.focus-pad` 的水平方向贴近调色盘浮层（R22、内间距 16、描边 1），因此按中间区间收敛为 `0.5R = 11px`；`.picker-slot` 内 22px 色块在 `R=11、d=1+5=6` 下保持 6px。
+- `.pattern-option`（线性 / 径向 / 锥形 / 斜纹四宫格按钮）位于无底色、无圆角的 `.pattern-grid` 内，四边等距 5px，与带圆角的 `.picker__mode` 无嵌套父子关系，作为独立按钮保留 `B = 9px`。
+- `.focus-pad__pointer`（高亮落点）为圆形图形，保留 `50%`；`.picker__gradient`、`.pattern-grid`、`.focus-pad-row`、`.picker-slots` 均为无圆角布局容器，不参与嵌套计算。
+- `.picker-popover` 在内容超出视口时允许滚动，但通过 `scrollbar-width: none` 与 `::-webkit-scrollbar { display: none }` 隐藏原生滚动条，避免滚动条切穿 22px 圆角边；滚动能力（滚轮 / 触摸 / 键盘）保持不变。
+
 ## 响应式圆角
 
 | 断点 | 父容器 | 父 R | 描边 + 内间距 | 计算 | 结果 |
@@ -68,7 +83,7 @@ d = s + p
 | `861–1220px` | `.panel` | 28px | 1px + 20/18px | `0.5R < d ≤ 1.25R` | 子卡片保持 14px |
 | `≤ 860px` | `.panel` | 24px | 1px + 16px（左/右） | `0.5R = 12px < 17px ≤ 30px` | `--radius-nested/card/control: 12px`；色块与数值徽章降为 6px |
 | `≤ 420px` | `.panel` | 24px | 1px + 13px（左/右） | 仍落入中间区间 | 仍为 12px / 6px |
-| `≤ 860px` | 调色盘底部抽屉 | 24px | 1px + 16px | `0.5R = 12px` | 关闭按钮 12px |
+| `≤ 860px` | 调色盘底部抽屉 | 24px | 1px + 16px | `0.5R = 12px` | 关闭按钮、`.picker-slot`、`.focus-pad` 均为 12px；`.picker-slot__swatch` 仍为 6px（`12-6`） |
 
 尺寸较小的分段控件（`.size-options` 13px → 8px、`.picker__mode` 12px → 7px）尺寸固定，不随面板断点变化；其内部 `d = 5px` 的几何关系在所有断点一致。
 

@@ -109,7 +109,7 @@
               <h2>组件调色</h2>
             </div>
           </div>
-          <p class="section-desc">五个图层彼此独立。点击任意图层，打开调色盘精细调色。</p>
+          <p class="section-desc">五个图层彼此独立，支持单色与双色渐变。点击任意图层，打开调色盘精细调色。</p>
 
           <div class="layer-list" id="layerList" role="group" aria-label="图层列表"></div>
 
@@ -353,12 +353,68 @@
       </button>
     </div>
 
-    <div class="picker__mode" id="pickerModeRow" role="group" aria-label="画布背景类型" hidden>
-      <button type="button" id="pickerModeSolid" data-picker-mode="solid">纯色</button>
-      <button type="button" id="pickerModeTransparent" data-picker-mode="transparent">透明</button>
+    <div class="picker__mode" id="pickerModeRow" role="group" aria-label="图层着色方式">
+      <button type="button" id="pickerModeSolid" data-picker-mode="solid" class="is-active" aria-pressed="true">单色</button>
+      <button type="button" id="pickerModeGradient" data-picker-mode="gradient" aria-pressed="false">渐变</button>
+      <button type="button" id="pickerModeTransparent" data-picker-mode="transparent" aria-pressed="false" hidden>透明</button>
+    </div>
+
+    <div class="picker__gradient" id="pickerGradientPanel" hidden>
+      <div class="gradient-head">
+        <span>双色渐变</span>
+        <span class="gradient-head__summary" id="pickerGradientSummary">线性 · 135°</span>
+      </div>
+
+      <div class="gradient-field">
+        <div class="gradient-field__top">
+          <span class="gradient-field__label">渐变花纹</span>
+          <span class="gradient-field__hint" id="pickerPatternHint">线性光带</span>
+        </div>
+        <div class="pattern-grid" id="pickerPatterns" role="group" aria-label="渐变花纹"></div>
+      </div>
+
+      <div class="gradient-field" id="pickerAngleRow">
+        <div class="gradient-field__top">
+          <label for="pickerAngleRange">渐变方向</label>
+          <output class="value-badge value-badge--compact" id="pickerAngleValue" for="pickerAngleRange">135° ↘</output>
+        </div>
+        <input class="range" id="pickerAngleRange" type="range" min="0" max="360" step="1" value="135" aria-label="渐变方向角度">
+        <div class="range-scale"><span>↑ 0°</span><span>顺时针</span><span>360°</span></div>
+      </div>
+
+      <div class="gradient-field">
+        <div class="gradient-field__top">
+          <span class="gradient-field__label" id="focusPadLabel">高亮位置</span>
+          <output class="value-badge value-badge--compact" id="focusPointValue" for="focusPad">X 50% · Y 50%</output>
+        </div>
+        <div class="focus-pad-row">
+          <div class="focus-pad" id="focusPad" tabindex="0" role="slider" aria-label="高亮位置" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" aria-valuetext="高亮位置：水平 50%，垂直 50%">
+            <span class="focus-pad__grid" aria-hidden="true"></span>
+            <span class="focus-pad__pointer" id="focusPadPointer"></span>
+          </div>
+          <div class="focus-pad__copy">
+            <strong id="focusPadMode">高亮光带位置</strong>
+            <p>点击或拖动落点，聚焦后用方向键可微调。主色最亮处位于此点。</p>
+            <button class="mini-btn" id="focusCenterBtn" type="button">回到中心</button>
+          </div>
+        </div>
+      </div>
+
+      <p class="picker__gradient-note" id="pickerGradientNote">线性光带：主色亮带经过高亮位置，沿方向角向两侧渐隐为辅色。</p>
     </div>
 
     <div class="picker__body" id="pickerBody">
+      <div class="picker-slots" id="pickerSlots" hidden>
+        <button type="button" class="picker-slot is-active" id="pickerSlotPrimary" aria-pressed="true" title="编辑主色（高亮色）">
+          <i class="picker-slot__swatch" id="pickerSlotPrimarySwatch" aria-hidden="true"></i>
+          <span class="picker-slot__copy"><small>主色 · 高亮</small><strong id="pickerSlotPrimaryHex">#05132E</strong></span>
+        </button>
+        <button type="button" class="picker-slot" id="pickerSlotSecondary" aria-pressed="false" title="编辑辅色（渐隐色）">
+          <i class="picker-slot__swatch" id="pickerSlotSecondarySwatch" aria-hidden="true"></i>
+          <span class="picker-slot__copy"><small>辅色 · 渐隐</small><strong id="pickerSlotSecondaryHex">#000000</strong></span>
+        </button>
+      </div>
+
       <div class="sv-plane" id="svPlane" tabindex="0" role="slider" aria-label="饱和度与明度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="">
         <div class="sv-plane__white"></div>
         <div class="sv-plane__black"></div>

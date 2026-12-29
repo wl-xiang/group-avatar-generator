@@ -6,15 +6,39 @@ const TAU = Math.PI * 2;
 let scratchCanvas = null;
 let blurLayerCanvas = null;
 
-function fillCircle(ctx, cx, cy, radius, color) {
-  ctx.fillStyle = color;
+function hexToRgbLocal(value) {
+  const hex = String(value || '#000000').replace('#', '');
+  return [
+    parseInt(hex.slice(0, 2), 16) || 0,
+    parseInt(hex.slice(2, 4), 16) || 0,
+    parseInt(hex.slice(4, 6), 16) || 0,
+  ];
+}
+
+function rgbCss(rgb) {
+  return `rgb(${Math.round(rgb[0])}, ${Math.round(rgb[1])}, ${Math.round(rgb[2])})`;
+}
+
+function mixRgb(a, b, t) {
+  const k = Math.max(0, Math.min(1, t));
+  return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+}
+
+function clamp01(value, fallback = 0.5) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(1, n));
+}
+
+function fillCircle(ctx, cx, cy, radius, paint) {
+  ctx.fillStyle = paint;
   ctx.beginPath();
   ctx.arc(cx, cy, radius, 0, TAU);
   ctx.fill();
 }
 
-function strokeRing(ctx, cx, cy, radius, width, color) {
-  ctx.strokeStyle = color;
+function strokeRing(ctx, cx, cy, radius, width, paint) {
+  ctx.strokeStyle = paint;
   ctx.lineWidth = width;
   ctx.beginPath();
   ctx.arc(cx, cy, radius, 0, TAU);
@@ -35,11 +59,118 @@ function getOrnamentSlots(config, geometry) {
   return slots;
 }
 
+/**
+ * 生成某个图层的填充/描边颜料：未开启渐变时返回十六进制颜色；
+ * 开启后返回与 avatar_core._gradient_scalar 同定义的 CanvasGradient。
+ * 坐标系使用整个 1024 基准画布归一化到 [0, 1]，(ox, oy) 是模型中心在目标画布上的位置。
+ */
+function getLayerPaint(ctx, key, config, geometry, ox, oy, scale) {
+  const primary = config[key];
+  const grad = config.gradients && config.gradients[key];
+  if (!grad || grad.enabled !== true) return primary;
+
+  const a = hexToRgbLocal(primary);
+  const b = hexToRgbLocal(grad.color2);
+  const fx = clamp01(grad.focusX);
+  const fy = clamp01(grad.focusY);
+  const angle = (Number(grad.angle) || 0) * Math.PI / 180;
+  const vx = Math.sin(angle);
+  const vy = -Math.cos(angle);
+  const pattern = grad.pattern || 'linear';
+
+  const modelSize = geometry.SIZE * scale;
+  const left = ox - modelSize / 2;
+  const top = oy - modelSize / 2;
+  const fxPx = left + fx * modelSize;
+  const fyPx = top + fy * modelSize;
+  const corners = [[0, 0], [1, 0], [0, 1], [1, 1]];
+
+  if (pattern === 'radial') {
+    let extent = 0;
+    for (const [cx, cy] of corners) {
+      extent = Math.max(extent, Math.hypot(cx - fx, cy - fy));
+    }
+    const radius = Math.max(1e-6, extent) * modelSize;
+    const gradient = ctx.createRadialGradient(fxPx, fyPx, 0, fxPx, fyPx, radius);
+    gradient.addColorStop(0, rgbCss(a));
+    gradient.addColorStop(1, rgbCss(b));
+    return gradient;
+  }
+
+  if (pattern === 'conic') {
+    if (typeof ctx.createConicGradient !== 'function') {
+      const fallback = ctx.createLinearGradient(
+        fxPx - modelSize / 2, fyPx - modelSize / 2,
+        fxPx + modelSize / 2, fyPx + modelSize / 2,
+      );
+      fallback.addColorStop(0, rgbCss(b));
+      fallback.addColorStop(0.5, rgbCss(a));
+      fallback.addColorStop(1, rgbCss(b));
+      return fallback;
+    }
+    // Canvas conic 角度从 +x 轴顺时针计算；本项目的方向角 0° 向上。
+    const gradient = ctx.createConicGradient(angle + Math.PI / 2, fxPx, fyPx);
+    gradient.addColorStop(0, rgbCss(b));
+    gradient.addColorStop(0.5, rgbCss(a));
+    gradient.addColorStop(1, rgbCss(b));
+    return gradient;
+  }
+
+  if (pattern === 'stripes') {
+    let extent = 0;
+    for (const [cx, cy] of corners) {
+      extent = Math.max(extent, Math.abs((cx - fx) * vx + (cy - fy) * vy));
+    }
+    const span = Math.max(1e-6, extent) * modelSize;
+    const sx = fxPx - vx * span;
+    const sy = fyPx - vy * span;
+    const ex = fxPx + vx * span;
+    const ey = fyPx + vy * span;
+    const gradient = ctx.createLinearGradient(sx, sy, ex, ey);
+    const period = geometry.STRIPE_PERIOD ?? 0.24;
+    const half = period / 2;
+    const stops = [];
+    for (let k = Math.ceil(-extent / half); k <= Math.floor(extent / half); k += 1) {
+      const s = k * half;
+      const p = (s + extent) / (2 * extent);
+      if (p >= 0 && p <= 1) stops.push({ p, s });
+    }
+    stops.push({ p: 0, s: -extent }, { p: 1, s: extent });
+    stops.sort((u, v) => u.p - v.p);
+    let lastP = -1;
+    for (const stop of stops) {
+      if (Math.abs(stop.p - lastP) < 1e-6) continue;
+      lastP = stop.p;
+      const phase = stop.s / period;
+      const frac = phase - Math.floor(phase);
+      const t = frac <= 0.5 ? frac * 2 : (1 - frac) * 2;
+      gradient.addColorStop(stop.p, rgbCss(mixRgb(a, b, t)));
+    }
+    return gradient;
+  }
+
+  // linear：以高亮位置为主色亮带，沿方向角向两侧渐隐为辅色。
+  let extent = 0;
+  for (const [cx, cy] of corners) {
+    extent = Math.max(extent, Math.abs((cx - fx) * vx + (cy - fy) * vy));
+  }
+  const span = Math.max(1e-6, extent) * modelSize;
+  const gradient = ctx.createLinearGradient(
+    fxPx - vx * span, fyPx - vy * span,
+    fxPx + vx * span, fyPx + vy * span,
+  );
+  gradient.addColorStop(0, rgbCss(b));
+  gradient.addColorStop(0.5, rgbCss(a));
+  gradient.addColorStop(1, rgbCss(b));
+  return gradient;
+}
+
 function drawOrnaments(ctx, cx, cy, scale, config, geometry) {
   const slots = getOrnamentSlots(config, geometry);
+  const linePaint = getLayerPaint(ctx, 'line', config, geometry, cx, cy, scale);
 
   if (slots.line !== null) {
-    strokeRing(ctx, cx, cy, slots.line * scale, geometry.ORNAMENT_THICKNESS * scale, config.line);
+    strokeRing(ctx, cx, cy, slots.line * scale, geometry.ORNAMENT_THICKNESS * scale, linePaint);
   }
 
   if (slots.dot !== null) {
@@ -48,7 +179,7 @@ function drawOrnaments(ctx, cx, cy, scale, config, geometry) {
     const dotCount = Math.max(1, Math.round(Number(config.dotCount) || geometry.DOT_COUNT));
     for (let i = 0; i < dotCount; i += 1) {
       const angle = (i / dotCount) * TAU;
-      fillCircle(ctx, cx + Math.cos(angle) * orbit, cy + Math.sin(angle) * orbit, dotRadius, config.line);
+      fillCircle(ctx, cx + Math.cos(angle) * orbit, cy + Math.sin(angle) * orbit, dotRadius, linePaint);
     }
   }
 }
@@ -76,7 +207,7 @@ function getBlurLayerCanvas(width, height) {
 /**
  * 在 canvas 上绘制头像打底。
  * @param {HTMLCanvasElement} canvas 正方形画布（内部像素尺寸可任意）
- * @param {object} config 包含五个颜色、transparent、showLine、showDot、swapOrnaments、dotCount、blur、blurStart
+ * @param {object} config 包含五个颜色、gradients、transparent、showLine、showDot、swapOrnaments、dotCount、blur、blurStart
  * @param {object} geometry 来自后端 client_config.geometry
  */
 export function drawAvatar(canvas, config, geometry) {
@@ -102,14 +233,14 @@ export function drawAvatar(canvas, config, geometry) {
 
   const fillBackground = () => {
     if (config.transparent) return;
-    ctx.fillStyle = config.background;
+    ctx.fillStyle = getLayerPaint(ctx, 'background', config, geometry, cx, cy, scale);
     ctx.fillRect(0, 0, width, height);
   };
 
   const drawLayers = (target, ox, oy) => {
-    fillCircle(target, ox, oy, rEdge, config.base);
-    fillCircle(target, ox, oy, rCenter, config.center);
-    strokeRing(target, ox, oy, rRingMid, ringWidth, config.ring);
+    fillCircle(target, ox, oy, rEdge, getLayerPaint(target, 'base', config, geometry, ox, oy, scale));
+    fillCircle(target, ox, oy, rCenter, getLayerPaint(target, 'center', config, geometry, ox, oy, scale));
+    strokeRing(target, ox, oy, rRingMid, ringWidth, getLayerPaint(target, 'ring', config, geometry, ox, oy, scale));
     drawOrnaments(target, ox, oy, scale, config, geometry);
   };
 
@@ -129,7 +260,7 @@ export function drawAvatar(canvas, config, geometry) {
       offCtx.globalAlpha = 1;
       offCtx.globalCompositeOperation = 'source-over';
       offCtx.filter = 'none';
-      offCtx.fillStyle = config.base;
+      offCtx.fillStyle = getLayerPaint(offCtx, 'base', config, geometry, cx + pad, cy + pad, scale);
       offCtx.fillRect(0, 0, off.width, off.height);
       offCtx.restore();
       drawLayers(offCtx, cx + pad, cy + pad);

@@ -51,6 +51,15 @@ def test_index_renders_workspace(client):
     assert 'id="dotDensityValue"' in html
     assert 'id="blurStartRange"' in html
     assert 'id="blurStartValue"' in html
+    assert 'id="pickerModeGradient"' in html
+    assert 'id="pickerGradientPanel"' in html
+    assert 'id="pickerPatterns"' in html
+    assert 'id="pickerAngleRange"' in html
+    assert 'id="focusPad"' in html
+    assert 'id="focusCenterBtn"' in html
+    assert 'id="pickerSlots"' in html
+    assert 'id="pickerSlotPrimary"' in html
+    assert 'id="pickerSlotSecondary"' in html
     assert 'id="transparentToggle"' in html
     assert 'role="switch" aria-checked="true" aria-label="透明画布"' in html
     assert 'id="formatLabel">PNG · RGBA<' in html
@@ -129,6 +138,39 @@ def test_render_accepts_dot_density_and_blur_start(client):
     assert not np.array_equal(full_blur, shifted_blur)
 
 
+def test_render_accepts_gradient_options(client):
+    payload = {
+        "size": 256,
+        "transparent": False,
+        "background": "#FF3366",
+        "base": "#102030",
+        "ring": "#FFFFFF",
+        "line": "#F0C84A",
+        "center": "#102030",
+        "gradients": {
+            "background": {"enabled": True, "color2": "#221166", "pattern": "stripe", "angle": 45},
+            "base": {"enabled": True, "color2": "#00D4FF", "pattern": "radial", "focusX": 0.25, "focusY": 0.3},
+            "line": {"enabled": True, "color2": "#FF0088", "pattern": "conic", "angle": 120},
+        },
+    }
+    # 先验证拒绝未知花纹，再把正确花纹发往渲染接口。
+    bad = client.post("/api/render", json=payload)
+    assert bad.status_code == 400
+    assert "pattern" in bad.get_json()["error"]
+
+    payload["gradients"]["background"]["pattern"] = "stripes"
+    response = client.post("/api/render", json=payload)
+    assert response.status_code == 200
+    image = Image.open(io.BytesIO(response.data)).convert("RGBA")
+    assert np.array_equal(np.asarray(image), np.asarray(core.render_avatar(payload)))
+
+    changed = {**payload, "gradients": {**payload["gradients"], "base": {
+        "enabled": True, "color2": "#00D4FF", "pattern": "linear", "angle": 0,
+    }}}
+    other = Image.open(io.BytesIO(client.post("/api/render", json=changed).data)).convert("RGBA")
+    assert not np.array_equal(np.asarray(image), np.asarray(other))
+
+
 def test_render_transparent_png(client):
     response = client.post("/api/render", json={"size": 512, "transparent": True})
     assert response.status_code == 200
@@ -159,6 +201,12 @@ def test_render_small_sizes(client, size):
         {"dotCount": 23},
         {"dotCount": 181},
         {"dotCount": 72.5},
+        {"gradients": "rainbow"},
+        {"gradients": {"glow": {"enabled": True}}},
+        {"gradients": {"base": {"pattern": "diamond"}}},
+        {"gradients": {"base": {"angle": 361}}},
+        {"gradients": {"base": {"focusX": -0.1}}},
+        {"gradients": {"base": {"color2": "red"}}},
         {"transparent": "true"},
         {"unknown": 1},
     ],

@@ -2,6 +2,7 @@ import {
   clamp,
   normalizeHex,
   hexToRgb,
+  hexToHsl,
   hslToHex,
   rgbStringToHsv,
   hsvToHex,
@@ -17,6 +18,9 @@ import { drawAvatar } from './avatar.js';
    -------------------------------------------------------------------------- */
 const APP = JSON.parse(document.getElementById('app-config').textContent);
 const { presets, default: defaults, layers: LAYER_META, geometry, limits } = APP;
+const GRADIENT_PATTERNS = APP.gradientPatterns || [];
+const GRADIENT_PATTERN_BY_ID = Object.fromEntries(GRADIENT_PATTERNS.map((pattern) => [pattern.id, pattern]));
+const GRADIENT_PATTERN_IDS = GRADIENT_PATTERNS.map((pattern) => pattern.id);
 const EXPORT_SIZES = limits.sizeOptions;
 const STORAGE_KEY = 'ring-atelier:state:v2';
 const VIEW_MIN_ZOOM = 1;
@@ -72,7 +76,28 @@ const el = {
   pickerClose: $('pickerClose'),
   pickerModeRow: $('pickerModeRow'),
   pickerModeSolid: $('pickerModeSolid'),
+  pickerModeGradient: $('pickerModeGradient'),
   pickerModeTransparent: $('pickerModeTransparent'),
+  pickerGradientPanel: $('pickerGradientPanel'),
+  pickerGradientSummary: $('pickerGradientSummary'),
+  pickerPatternHint: $('pickerPatternHint'),
+  pickerPatterns: $('pickerPatterns'),
+  pickerAngleRow: $('pickerAngleRow'),
+  pickerAngleRange: $('pickerAngleRange'),
+  pickerAngleValue: $('pickerAngleValue'),
+  pickerGradientNote: $('pickerGradientNote'),
+  focusPad: $('focusPad'),
+  focusPadPointer: $('focusPadPointer'),
+  focusPointValue: $('focusPointValue'),
+  focusPadMode: $('focusPadMode'),
+  focusCenterBtn: $('focusCenterBtn'),
+  pickerSlots: $('pickerSlots'),
+  pickerSlotPrimary: $('pickerSlotPrimary'),
+  pickerSlotSecondary: $('pickerSlotSecondary'),
+  pickerSlotPrimarySwatch: $('pickerSlotPrimarySwatch'),
+  pickerSlotSecondarySwatch: $('pickerSlotSecondarySwatch'),
+  pickerSlotPrimaryHex: $('pickerSlotPrimaryHex'),
+  pickerSlotSecondaryHex: $('pickerSlotSecondaryHex'),
   pickerBody: $('pickerBody'),
   pickerTransparentNote: $('pickerTransparentNote'),
   pickerToSolid: $('pickerToSolid'),
@@ -92,6 +117,7 @@ const mobileQuery = window.matchMedia('(max-width: 860px)');
 const layerNodes = {};
 const presetNodes = new Map();
 const sizeNodes = new Map();
+const patternNodes = new Map();
 
 let state = loadState();
 
@@ -100,8 +126,10 @@ let saveTimer = 0;
 
 let pickerOpen = false;
 let pickerLayer = null;
+let pickerSlot = 'primary';
 let pickerHsv = { h: 0, s: 0, v: 0 };
 let svDragging = false;
+let focusDragging = false;
 let viewportRaf = 0;
 let exporting = false;
 
@@ -114,6 +142,97 @@ let scrollRaf = 0;
 /* --------------------------------------------------------------------------
    状态：默认值、校验与本地持久化
    -------------------------------------------------------------------------- */
+function sanitizeGradientEntry(source, fallbackHex) {
+  const clean = {
+    enabled: false,
+    color2: fallbackHex,
+    pattern: 'linear',
+    angle: 135,
+    focusX: 0.5,
+    focusY: 0.5,
+  };
+  if (!source || typeof source !== 'object') return clean;
+
+  if (typeof source.enabled === 'boolean') clean.enabled = source.enabled;
+  const secondary = normalizeHex(source.color2);
+  if (secondary) clean.color2 = secondary;
+  if (GRADIENT_PATTERN_IDS.includes(source.pattern)) clean.pattern = source.pattern;
+  if (typeof source.angle === 'number' && Number.isFinite(source.angle)) {
+    clean.angle = Math.round(clamp(source.angle, limits.gradientAngleMin, limits.gradientAngleMax));
+  }
+  if (typeof source.focusX === 'number' && Number.isFinite(source.focusX)) {
+    clean.focusX = clamp(source.focusX, limits.gradientFocusMin, limits.gradientFocusMax);
+  }
+  if (typeof source.focusY === 'number' && Number.isFinite(source.focusY)) {
+    clean.focusY = clamp(source.focusY, limits.gradientFocusMin, limits.gradientFocusMax);
+  }
+  return clean;
+}
+
+function cloneGradients(source, fallbackColors = defaults) {
+  const result = {};
+  for (const key of LAYER_KEYS) {
+    const entry = source && source[key] ? source[key] : null;
+    result[key] = sanitizeGradientEntry(entry, fallbackColors[key]);
+  }
+  return result;
+}
+
+function isGradientActive(key) {
+  const grad = state.gradients[key];
+  return Boolean(grad && grad.enabled);
+}
+
+function activeGradient() {
+  return pickerLayer ? state.gradients[pickerLayer] : null;
+}
+
+function suggestGradientPair(hex, layerKey = '') {
+  const { h, s, l } = hexToHsl(hex);
+  if (layerKey === 'background' && s < 12) {
+    // 纯黑/灰背景改用圆底色相推导深色渐变，避免随机出脏棕色。
+    const baseHsl = hexToHsl(state.base);
+    return hslToHex(
+      baseHsl.h + 12,
+      clamp(baseHsl.s + 18, 35, 85),
+      clamp(Math.max(baseHsl.l, 12) + 10, 12, 48),
+    );
+  }
+  const lightMode = l >= 55;
+  const nextL = clamp(l + (lightMode ? -30 : 26), 8, 92);
+  const nextS = clamp(s < 12 ? 42 : s + 8, 24, 98);
+  return hslToHex(h + 30, nextS, nextL);
+}
+
+function cssGradientForKey(key) {
+  const grad = state.gradients[key];
+  const a = state[key];
+  const b = grad.color2;
+  const fx = Math.round(grad.focusX * 100);
+  const fy = Math.round(grad.focusY * 100);
+  const angle = Number(grad.angle) || 0;
+  switch (grad.pattern) {
+    case 'radial':
+      return `radial-gradient(circle farthest-corner at ${fx}% ${fy}%, ${a} 0%, ${b} 100%)`;
+    case 'conic':
+      return `conic-gradient(from ${angle - 180}deg at ${fx}% ${fy}%, ${b} 0deg, ${a} 180deg, ${b} 360deg)`;
+    case 'stripes':
+      return `repeating-linear-gradient(${angle}deg, ${a} 0%, ${b} 12%, ${a} 24%)`;
+    default:
+      return `linear-gradient(${angle}deg, ${b} 0%, ${a} 50%, ${b} 100%)`;
+  }
+}
+
+function swatchBackground(key) {
+  return isGradientActive(key) ? cssGradientForKey(key) : state[key];
+}
+
+function directionArrow(angle) {
+  const normalized = ((Number(angle) % 360) + 360) % 360;
+  const arrows = ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'];
+  return arrows[Math.round(normalized / 45) % 8];
+}
+
 function createDefaultState() {
   const firstPreset = presets[0];
   return {
@@ -123,6 +242,7 @@ function createDefaultState() {
     showDot: defaults.showDot,
     swapOrnaments: defaults.swapOrnaments,
     dotCount: defaults.dotCount,
+    gradients: cloneGradients(defaults.gradients, defaults),
     base: defaults.base,
     ring: defaults.ring,
     line: defaults.line,
@@ -136,6 +256,12 @@ function createDefaultState() {
 }
 
 function detectPreset(candidate) {
+  const gradientsOff = LAYER_KEYS.every((key) => {
+    if (key === 'background' && candidate.transparent) return true;
+    const grad = candidate.gradients && candidate.gradients[key];
+    return !grad || grad.enabled !== true;
+  });
+  if (!gradientsOff) return 'custom';
   const matched = presets.find((preset) => Object.entries(preset.colors).every(
     ([key, value]) => value.toUpperCase() === String(candidate[key]).toUpperCase(),
   ));
@@ -152,6 +278,11 @@ function sanitizeState(raw) {
   }
   for (const key of ['transparent', 'showLine', 'showDot', 'swapOrnaments']) {
     if (typeof raw[key] === 'boolean') clean[key] = raw[key];
+  }
+  if (raw.gradients && typeof raw.gradients === 'object') {
+    for (const key of LAYER_KEYS) {
+      clean.gradients[key] = sanitizeGradientEntry(raw.gradients[key], clean[key]);
+    }
   }
 
   if (typeof raw.dotCount === 'number' && Number.isFinite(raw.dotCount)) {
@@ -212,6 +343,7 @@ function avatarConfig() {
     showDot: state.showDot,
     swapOrnaments: state.swapOrnaments,
     dotCount: state.dotCount,
+    gradients: cloneGradients(state.gradients, state),
     base: state.base,
     ring: state.ring,
     line: state.line,
@@ -304,6 +436,18 @@ function renderQuickSwatches() {
   el.quickSwatches.innerHTML = QUICK_SWATCHES.map((hex) => (
     `<button type="button" class="quick-swatch" style="--swatch:${hex}" data-hex="${hex}" aria-label="使用色值 ${hex}" aria-pressed="false" title="${hex}"></button>`
   )).join('');
+}
+
+function renderPatternOptions() {
+  el.pickerPatterns.innerHTML = GRADIENT_PATTERNS.map((pattern) => `
+    <button type="button" class="pattern-option" data-pattern="${pattern.id}" aria-pressed="false" title="${pattern.desc}">
+      <span class="pattern-option__glyph pattern-option__glyph--${pattern.id}" aria-hidden="true"></span>
+      <span>${pattern.name}</span>
+    </button>
+  `).join('');
+  el.pickerPatterns.querySelectorAll('.pattern-option').forEach((button) => {
+    patternNodes.set(button.dataset.pattern, button);
+  });
 }
 
 /* --------------------------------------------------------------------------
@@ -614,23 +758,34 @@ function updateLayerRows() {
     const node = layerNodes[key];
     const isAlpha = key === 'background' && state.transparent;
     const active = pickerOpen && pickerLayer === key;
+    const gradient = !isAlpha && isGradientActive(key);
 
     node.swatch.style.setProperty('--swatch', state[key]);
+    node.swatch.style.setProperty('--swatch-bg', gradient ? swatchBackground(key) : `var(--swatch)`);
     node.swatch.dataset.transparent = isAlpha ? 'true' : 'false';
-    node.hex.textContent = isAlpha ? '透明' : state[key];
+    node.swatch.dataset.gradient = gradient ? 'true' : 'false';
+    node.hex.textContent = isAlpha ? '透明' : gradient ? '渐变' : state[key];
     node.row.classList.toggle('is-active', active);
+    node.row.classList.toggle('is-gradient', gradient);
     node.row.setAttribute('aria-expanded', String(active));
+    node.row.title = isAlpha
+      ? `${LAYER_BY_KEY[key].name}：透明画布`
+      : gradient
+        ? `${LAYER_BY_KEY[key].name}：${state[key]} → ${state.gradients[key].color2}`
+        : `${LAYER_BY_KEY[key].name}：${state[key]}`;
   }
 }
 
 function renderTokens() {
   el.tokenStrip.innerHTML = LAYER_META.map((layer) => {
-    const isAlpha = layer.key === 'background' && state.transparent;
-    const value = state[layer.key];
-    const display = isAlpha ? '透明' : value;
+    const key = layer.key;
+    const isAlpha = key === 'background' && state.transparent;
+    const gradient = !isAlpha && isGradientActive(key);
+    const display = isAlpha ? '透明' : gradient ? `${state[key]}→${state.gradients[key].color2}` : state[key];
+    const bg = gradient ? cssGradientForKey(key) : state[key];
     const dot = isAlpha
       ? '<span class="token-chip__dot token-chip__dot--alpha" aria-hidden="true"></span>'
-      : `<span class="token-chip__dot" style="background:${value}" aria-hidden="true"></span>`;
+      : `<span class="token-chip__dot" style="background:${bg}" aria-hidden="true"></span>`;
     return `
       <div class="token-chip" title="${layer.name}：${display}">
         ${dot}
@@ -734,6 +889,7 @@ function applyState(options = {}) {
 
   if (pickerOpen) {
     if (pickerSync === 'preserve') {
+      syncPickerStructure();
       updatePickerChrome({ syncHexInput });
     } else {
       syncPickerFromLayer();
@@ -747,6 +903,126 @@ function applyState(options = {}) {
 /* --------------------------------------------------------------------------
    调色盘浮层
    -------------------------------------------------------------------------- */
+const PATTERN_HINTS = {
+  linear: '线性光带',
+  radial: '径向光晕',
+  conic: '锥形旋光',
+  stripes: '重复斜纹',
+};
+
+function pickerColorValue() {
+  if (!pickerLayer) return defaults.line;
+  const grad = state.gradients[pickerLayer];
+  if (pickerSlot === 'secondary' && grad && grad.enabled) return grad.color2;
+  return state[pickerLayer];
+}
+
+function setPickerColorValue(hex) {
+  if (!pickerLayer) return;
+  const grad = state.gradients[pickerLayer];
+  if (pickerSlot === 'secondary' && grad && grad.enabled) {
+    grad.color2 = hex;
+  } else {
+    state[pickerLayer] = hex;
+  }
+}
+
+function setPickerModeButton(button, active) {
+  button.classList.toggle('is-active', active);
+  button.setAttribute('aria-pressed', String(active));
+}
+
+function updatePickerSlotChrome() {
+  if (!pickerLayer) return;
+  const grad = state.gradients[pickerLayer];
+  const gradientOn = Boolean(grad && grad.enabled);
+  if (!gradientOn && pickerSlot === 'secondary') pickerSlot = 'primary';
+
+  el.pickerSlots.hidden = !gradientOn;
+  const primaryActive = pickerSlot !== 'secondary';
+  el.pickerSlotPrimary.classList.toggle('is-active', primaryActive);
+  el.pickerSlotPrimary.setAttribute('aria-pressed', String(primaryActive));
+  el.pickerSlotSecondary.classList.toggle('is-active', !primaryActive);
+  el.pickerSlotSecondary.setAttribute('aria-pressed', String(!primaryActive));
+
+  const first = state[pickerLayer];
+  const second = grad ? grad.color2 : first;
+  el.pickerSlotPrimarySwatch.style.background = first;
+  el.pickerSlotSecondarySwatch.style.background = second;
+  el.pickerSlotPrimaryHex.textContent = first;
+  el.pickerSlotSecondaryHex.textContent = second;
+}
+
+function syncPickerStructure() {
+  if (!pickerOpen || !pickerLayer) return;
+
+  const isBackground = pickerLayer === 'background';
+  const isTransparent = isBackground && state.transparent;
+  const grad = state.gradients[pickerLayer];
+  const gradientOn = Boolean(grad && grad.enabled) && !isTransparent;
+  if (!grad.enabled && pickerSlot === 'secondary') pickerSlot = 'primary';
+
+  el.pickerModeRow.hidden = false;
+  el.pickerModeTransparent.hidden = !isBackground;
+  setPickerModeButton(el.pickerModeSolid, !isTransparent && !gradientOn);
+  setPickerModeButton(el.pickerModeGradient, !isTransparent && gradientOn);
+  setPickerModeButton(el.pickerModeTransparent, isTransparent);
+
+  el.pickerBody.hidden = isTransparent;
+  el.pickerTransparentNote.hidden = !isTransparent;
+  el.pickerGradientPanel.hidden = !gradientOn;
+  el.picker.classList.toggle('has-gradient', gradientOn);
+
+  updatePickerSlotChrome();
+
+  if (!gradientOn || !grad) {
+    el.pickerGradientSummary.textContent = '';
+    el.pickerPatternHint.textContent = '';
+    el.pickerGradientNote.textContent = '';
+    return;
+  }
+
+  const patternMeta = GRADIENT_PATTERN_BY_ID[grad.pattern] || GRADIENT_PATTERNS[0];
+  const usesAngle = !patternMeta || patternMeta.usesAngle !== false;
+  const arrow = directionArrow(grad.angle);
+
+  el.pickerPatterns.style.setProperty('--ga', state[pickerLayer]);
+  el.pickerPatterns.style.setProperty('--gb', grad.color2);
+  patternNodes.forEach((button, id) => {
+    const active = id === grad.pattern;
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-pressed', String(active));
+  });
+
+  el.pickerAngleRow.hidden = !usesAngle;
+  el.pickerAngleRange.min = String(limits.gradientAngleMin);
+  el.pickerAngleRange.max = String(limits.gradientAngleMax);
+  el.pickerAngleRange.value = String(grad.angle);
+  el.pickerAngleValue.textContent = `${grad.angle}° ${arrow}`;
+  setRangeFill(
+    el.pickerAngleRange,
+    ((grad.angle - limits.gradientAngleMin) / (limits.gradientAngleMax - limits.gradientAngleMin)) * 100,
+  );
+
+  el.pickerGradientSummary.textContent = `${patternMeta ? patternMeta.name : grad.pattern} · ${usesAngle ? `${grad.angle}° ${arrow}` : '中心扩散'}`;
+  el.pickerPatternHint.textContent = PATTERN_HINTS[grad.pattern] || '';
+
+  const fxPct = Math.round(grad.focusX * 100);
+  const fyPct = Math.round(grad.focusY * 100);
+  el.focusPadPointer.style.left = `${(grad.focusX * 100).toFixed(2)}%`;
+  el.focusPadPointer.style.top = `${(grad.focusY * 100).toFixed(2)}%`;
+  el.focusPadPointer.style.setProperty('--focus-color', state[pickerLayer]);
+  el.focusPointValue.textContent = `X ${fxPct}% · Y ${fyPct}%`;
+  el.focusPad.setAttribute('aria-valuenow', String(fxPct));
+  el.focusPad.setAttribute('aria-valuetext', `高亮位置：水平 ${fxPct}%，垂直 ${fyPct}%`);
+  el.focusPadMode.textContent = grad.pattern === 'radial'
+    ? '光晕中心'
+    : grad.pattern === 'conic'
+      ? '旋光中心'
+      : '高亮光带位置';
+  el.pickerGradientNote.textContent = patternMeta ? patternMeta.desc : '';
+}
+
 function updatePickerChrome({ syncHexInput = true } = {}) {
   if (!pickerLayer) return;
 
@@ -780,24 +1056,16 @@ function updatePickerChrome({ syncHexInput = true } = {}) {
 function syncPickerFromLayer() {
   if (!pickerOpen || !pickerLayer) return;
 
+  syncPickerStructure();
+
   const isBackground = pickerLayer === 'background';
   const isTransparent = isBackground && state.transparent;
-
-  el.pickerModeRow.hidden = !isBackground;
-  el.pickerModeSolid.classList.toggle('is-active', !state.transparent);
-  el.pickerModeSolid.setAttribute('aria-pressed', String(!state.transparent));
-  el.pickerModeTransparent.classList.toggle('is-active', state.transparent);
-  el.pickerModeTransparent.setAttribute('aria-pressed', String(state.transparent));
-
-  el.pickerBody.hidden = isTransparent;
-  el.pickerTransparentNote.hidden = !isTransparent;
-
   if (isTransparent) {
     el.rgbReadout.textContent = '—';
     return;
   }
 
-  pickerHsv = rgbStringToHsv(state[pickerLayer]);
+  pickerHsv = rgbStringToHsv(pickerColorValue());
   updatePickerChrome();
 }
 
@@ -806,6 +1074,7 @@ function openPicker(layerKey, anchorRow) {
 
   pickerOpen = true;
   pickerLayer = layerKey;
+  pickerSlot = 'primary';
   el.pickerTitle.textContent = LAYER_BY_KEY[layerKey].name;
   el.picker.hidden = false;
   el.picker.dataset.sheet = mobileQuery.matches ? 'true' : 'false';
@@ -825,6 +1094,7 @@ function closePicker({ restoreFocus = false } = {}) {
   pickerOpen = false;
   pickerLayer = null;
   svDragging = false;
+  focusDragging = false;
   el.picker.hidden = true;
   el.picker.dataset.sheet = 'false';
   el.picker.style.left = '';
@@ -887,7 +1157,7 @@ function scheduleViewportUpdate() {
 function commitPickerHsv({ fromHexInput = false } = {}) {
   if (!pickerLayer) return;
   const hex = hsvToHex(pickerHsv.h, pickerHsv.s, pickerHsv.v);
-  state[pickerLayer] = hex;
+  setPickerColorValue(hex);
   applyState({
     pickerSync: 'preserve',
     syncHexInput: !fromHexInput,
@@ -900,6 +1170,16 @@ function updatePickerFromPointer(event) {
   pickerHsv.s = clamp((event.clientX - rect.left) / rect.width, 0, 1);
   pickerHsv.v = clamp(1 - (event.clientY - rect.top) / rect.height, 0, 1);
   commitPickerHsv();
+}
+
+function updateFocusFromPointer(event) {
+  if (!pickerLayer) return;
+  const grad = activeGradient();
+  if (!grad || !grad.enabled) return;
+  const rect = el.focusPad.getBoundingClientRect();
+  grad.focusX = Math.round(clamp((event.clientX - rect.left) / rect.width, 0, 1) * 100) / 100;
+  grad.focusY = Math.round(clamp((event.clientY - rect.top) / rect.height, 0, 1) * 100) / 100;
+  applyState({ pickerSync: 'preserve', skipPickerReposition: true });
 }
 
 /* --------------------------------------------------------------------------
@@ -920,20 +1200,145 @@ function bindPickerEvents() {
   el.pickerClose.addEventListener('click', () => closePicker({ restoreFocus: true }));
 
   el.pickerModeSolid.addEventListener('click', () => {
-    if (!state.transparent) return;
-    state.transparent = false;
+    if (!pickerLayer) return;
+    const isBackground = pickerLayer === 'background';
+    const grad = state.gradients[pickerLayer];
+    let changed = false;
+    if (isBackground && state.transparent) {
+      state.transparent = false;
+      changed = true;
+    }
+    if (grad.enabled) {
+      grad.enabled = false;
+      changed = true;
+    }
+    pickerSlot = 'primary';
+    if (changed) applyState({ pickerSync: 'derive' });
+  });
+
+  el.pickerModeGradient.addEventListener('click', () => {
+    if (!pickerLayer) return;
+    const isBackground = pickerLayer === 'background';
+    const grad = state.gradients[pickerLayer];
+    const alreadyActive = grad.enabled && !(isBackground && state.transparent);
+    if (alreadyActive) {
+      pickerSlot = 'primary';
+      syncPickerFromLayer();
+      return;
+    }
+    if (isBackground && state.transparent) state.transparent = false;
+    if (!grad.enabled) {
+      grad.enabled = true;
+      if (String(grad.color2).toUpperCase() === String(state[pickerLayer]).toUpperCase()) {
+        grad.color2 = suggestGradientPair(state[pickerLayer], pickerLayer);
+      }
+    }
+    pickerSlot = 'primary';
     applyState({ pickerSync: 'derive' });
   });
 
   el.pickerModeTransparent.addEventListener('click', () => {
-    if (state.transparent) return;
+    if (pickerLayer !== 'background' || state.transparent) return;
     state.transparent = true;
     applyState({ pickerSync: 'derive' });
   });
 
   el.pickerToSolid.addEventListener('click', () => {
+    if (!pickerLayer) return;
     state.transparent = false;
+    state.gradients[pickerLayer].enabled = false;
+    pickerSlot = 'primary';
     applyState({ pickerSync: 'derive' });
+  });
+
+  el.pickerSlotPrimary.addEventListener('click', () => {
+    pickerSlot = 'primary';
+    syncPickerFromLayer();
+  });
+
+  el.pickerSlotSecondary.addEventListener('click', () => {
+    if (!pickerLayer || !state.gradients[pickerLayer].enabled) return;
+    pickerSlot = 'secondary';
+    syncPickerFromLayer();
+  });
+
+  el.pickerPatterns.addEventListener('click', (event) => {
+    const button = event.target.closest('.pattern-option');
+    const grad = activeGradient();
+    if (!button || !grad || !grad.enabled) return;
+    const pattern = button.dataset.pattern;
+    if (!GRADIENT_PATTERN_IDS.includes(pattern) || grad.pattern === pattern) return;
+    grad.pattern = pattern;
+    applyState({ pickerSync: 'preserve' });
+  });
+
+  el.pickerAngleRange.addEventListener('input', () => {
+    const grad = activeGradient();
+    if (!grad || !grad.enabled) return;
+    grad.angle = Math.round(clamp(
+      Number(el.pickerAngleRange.value) || 0,
+      limits.gradientAngleMin,
+      limits.gradientAngleMax,
+    ));
+    applyState({ pickerSync: 'preserve', skipPickerReposition: true });
+  });
+
+  el.focusPad.addEventListener('pointerdown', (event) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    const grad = activeGradient();
+    if (!grad || !grad.enabled) return;
+    focusDragging = true;
+    el.focusPad.focus({ preventScroll: true });
+    try {
+      el.focusPad.setPointerCapture(event.pointerId);
+    } catch (error) {
+      /* 部分浏览器在合成事件下不支持捕获，忽略即可。 */
+    }
+    updateFocusFromPointer(event);
+  });
+
+  el.focusPad.addEventListener('pointermove', (event) => {
+    if (!focusDragging) return;
+    updateFocusFromPointer(event);
+  });
+
+  const endFocusDrag = (event) => {
+    if (!focusDragging) return;
+    focusDragging = false;
+    try {
+      el.focusPad.releasePointerCapture(event.pointerId);
+    } catch (error) {
+      /* 已释放时忽略。 */
+    }
+  };
+  el.focusPad.addEventListener('pointerup', endFocusDrag);
+  el.focusPad.addEventListener('pointercancel', endFocusDrag);
+  el.focusPad.addEventListener('lostpointercapture', () => { focusDragging = false; });
+
+  el.focusPad.addEventListener('keydown', (event) => {
+    const grad = activeGradient();
+    if (!grad || !grad.enabled) return;
+    const step = event.shiftKey ? 0.01 : 0.05;
+    let handled = true;
+    switch (event.key) {
+      case 'ArrowLeft': grad.focusX = Math.round(clamp(grad.focusX - step, 0, 1) * 100) / 100; break;
+      case 'ArrowRight': grad.focusX = Math.round(clamp(grad.focusX + step, 0, 1) * 100) / 100; break;
+      case 'ArrowUp': grad.focusY = Math.round(clamp(grad.focusY - step, 0, 1) * 100) / 100; break;
+      case 'ArrowDown': grad.focusY = Math.round(clamp(grad.focusY + step, 0, 1) * 100) / 100; break;
+      default: handled = false;
+    }
+    if (handled) {
+      event.preventDefault();
+      applyState({ pickerSync: 'preserve', skipPickerReposition: true });
+    }
+  });
+
+  el.focusCenterBtn.addEventListener('click', () => {
+    const grad = activeGradient();
+    if (!grad || !grad.enabled) return;
+    grad.focusX = 0.5;
+    grad.focusY = 0.5;
+    applyState({ pickerSync: 'preserve', skipPickerReposition: true });
   });
 
   el.svPlane.addEventListener('pointerdown', (event) => {
@@ -997,7 +1402,7 @@ function bindPickerEvents() {
     if (!/^[0-9a-fA-F]{6}$/.test(cleaned)) return;
     const hex = `#${cleaned.toUpperCase()}`;
     pickerHsv = rgbStringToHsv(hex);
-    state[pickerLayer] = hex;
+    setPickerColorValue(hex);
     applyState({ pickerSync: 'preserve', syncHexInput: false, skipPickerReposition: true });
   });
 
@@ -1018,13 +1423,13 @@ function bindPickerEvents() {
     const hex = normalizeHex(button.dataset.hex);
     if (!hex) return;
     pickerHsv = rgbStringToHsv(hex);
-    state[pickerLayer] = hex;
+    setPickerColorValue(hex);
     applyState({ pickerSync: 'preserve', skipPickerReposition: true });
   });
 
   el.copyHexBtn.addEventListener('click', async () => {
     if (!pickerLayer) return;
-    const value = state[pickerLayer];
+    const value = pickerColorValue();
     const copied = await copyText(value);
     showToast(copied ? `已复制 ${value}` : '复制失败，请手动选择色值', copied ? 'success' : 'error');
   });
@@ -1038,7 +1443,7 @@ function bindPickerEvents() {
         const hex = normalizeHex(result && result.sRGBHex);
         if (!hex) return;
         pickerHsv = rgbStringToHsv(hex);
-        state[pickerLayer] = hex;
+        setPickerColorValue(hex);
         applyState({ pickerSync: 'preserve', skipPickerReposition: true });
       } catch (error) {
         if (!error || error.name !== 'AbortError') console.warn('屏幕取色失败：', error);
@@ -1072,7 +1477,10 @@ function bindPickerEvents() {
 function applyPreset(presetId) {
   const preset = presets.find((item) => item.id === presetId);
   if (!preset) return;
-  Object.assign(state, preset.colors, { preset: preset.id });
+  Object.assign(state, preset.colors);
+  state.gradients = cloneGradients(preset.gradients, preset.colors);
+  for (const key of LAYER_KEYS) state.gradients[key].enabled = false;
+  state.preset = preset.id;
   applyState({ pickerSync: 'derive' });
 }
 
@@ -1108,6 +1516,10 @@ function makeInspiredPalette() {
 
 function shufflePalette() {
   Object.assign(state, makeInspiredPalette());
+  for (const key of LAYER_KEYS) {
+    const grad = state.gradients[key];
+    grad.color2 = grad.enabled ? suggestGradientPair(state[key], key) : state[key];
+  }
   applyState({ pickerSync: 'derive' });
   showToast('已生成一组新的协调配色');
 }
@@ -1347,6 +1759,7 @@ function init() {
   renderPresetGrid();
   renderSizeOptions();
   renderQuickSwatches();
+  renderPatternOptions();
   initScrollbars();
   bindEvents();
 
