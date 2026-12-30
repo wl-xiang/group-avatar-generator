@@ -14,8 +14,10 @@
   细衬线与圆点虚线按固定节距同步移动）
 * 中心圆底（r < 462，留给 Logo）
 
-每个图层除单色外还支持独立的双色渐变（线性 / 径向 / 锥形 / 斜纹 /
+每个图层除单色外还支持独立的双色渐变（线性 / 径向 / 锥形 / 放射纹 /
 水波纹 / 河流 / 龙卷风 / 云雾），可配置渐变方向角与高亮位置；默认全部关闭。
+中心圆底还支持独立的毛玻璃效果（``centerGlass``）：对中心圆底自身填充的
+花纹/渐变做高斯柔化后再按圆底轮廓裁切，外圈图层保持清晰。
 细衬线与圆点虚线支持对调内外位置；当六个图层取默认值（单色）、且柔焦为 0 时，
 圆内像素与原脚本逐像素一致。为了兼容旧配置，省略 ``dot`` 时圆点沿用 ``line``
 的颜色；省略 ``gradients.dot`` 而提供 ``gradients.line`` 时圆点沿用细衬线渐变。
@@ -47,7 +49,7 @@ WHITE = (255, 255, 255)
 COLOR_KEYS = ("background", "base", "ring", "line", "dot", "center")
 BOOLEAN_KEYS = ("transparent", "showRing", "showLine", "showDot", "swapOrnaments")
 INT_KEYS = ("dotCount",)
-NUMBER_KEYS = ("blur", "blurStart", "ringWidth", "ringGap")
+NUMBER_KEYS = ("blur", "blurStart", "ringWidth", "ringGap", "centerGlass")
 CONFIG_KEYS = frozenset((*COLOR_KEYS, *BOOLEAN_KEYS, *INT_KEYS, *NUMBER_KEYS, "ornamentGap", "gradients", "size"))
 
 GRADIENT_KEYS = ("enabled", "color2", "pattern", "angle", "focusX", "focusY")
@@ -55,7 +57,7 @@ GRADIENT_PATTERNS = (
     {"id": "linear", "name": "线性", "desc": "线性光带：主色亮带经过高亮位置，沿方向角向两侧渐隐为辅色。", "usesAngle": True},
     {"id": "radial", "name": "径向", "desc": "径向光晕：以高亮位置为中心，主色向外扩散到辅色。", "usesAngle": False},
     {"id": "conic", "name": "锥形", "desc": "锥形旋光：围绕高亮位置，沿方向角在亮部主色与暗部辅色间对称旋转。", "usesAngle": True},
-    {"id": "stripes", "name": "斜纹", "desc": "重复斜纹：主色亮带经过高亮位置，沿方向角重复柔和的双色条纹。", "usesAngle": True},
+    {"id": "rays", "name": "放射纹", "desc": "放射纹：从高亮位置向外发散的重复双色光束，沿方向角旋转。", "usesAngle": True},
     {"id": "ripple", "name": "水波纹", "desc": "水波纹：以高亮位置为中心，主色与辅色像水面涟漪一样一圈圈向外扩散。", "usesAngle": False},
     {"id": "river", "name": "河流", "desc": "河流：主色汇成一条蜿蜒河道沿方向角流淌，向两侧渐隐为辅色。", "usesAngle": True},
     {"id": "tornado", "name": "龙卷风", "desc": "龙卷风：围绕高亮位置旋转的螺旋风带，主色风臂与辅色交替盘旋。", "usesAngle": True},
@@ -67,7 +69,7 @@ GRADIENT_ANGLE_MIN = 0.0
 GRADIENT_ANGLE_MAX = 360.0
 GRADIENT_FOCUS_MIN = 0.0
 GRADIENT_FOCUS_MAX = 1.0
-STRIPE_PERIOD = 0.24   # 斜纹周期：1024 基准画布的归一化边长比例
+RAY_COUNT = 12.0       # 放射纹：绕高亮位置一整圈的主色光束数量
 RIPPLE_PERIOD = 0.16   # 水波纹：相邻主色环之间的归一化径向周期
 RIVER_WIDTH = 0.24     # 河流：河道半宽（归一化坐标）
 RIVER_WAVE1 = 0.72     # 河流：主弯曲波长
@@ -85,6 +87,8 @@ BLUR_MAX = 32.0
 BLUR_START_MIN = 0.0
 BLUR_START_MAX = 180.0
 BLUR_START_FEATHER = 10.0   # 柔焦起始点外侧的光学过渡带（1024 基准 px）
+CENTER_GLASS_MIN = 0.0
+CENTER_GLASS_MAX = 32.0     # 中心圆底毛玻璃柔化半径上限（1024 基准 px）
 SIZE_OPTIONS = (128, 256, 512, 1024, 2048, 4096)
 GLASS_BLUR_DEFAULT = 18
 GLASS_BLUR_MAX = 32
@@ -143,7 +147,9 @@ GEOMETRY = {
     "DOT_COUNT": DOT_COUNT,
     "DOT_DIAMETER": DOT_DIAMETER,
     "BLUR_START_FEATHER": BLUR_START_FEATHER,
-    "STRIPE_PERIOD": STRIPE_PERIOD,
+    "RAY_COUNT": RAY_COUNT,
+    "CENTER_GLASS_MIN": CENTER_GLASS_MIN,
+    "CENTER_GLASS_MAX": CENTER_GLASS_MAX,
     "RIPPLE_PERIOD": RIPPLE_PERIOD,
     "RIVER_WIDTH": RIVER_WIDTH,
     "TORNADO_ARMS": TORNADO_ARMS,
@@ -214,6 +220,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "ornamentGap": None,
     "blur": 0,
     "blurStart": 0.0,
+    "centerGlass": 0.0,
     "size": SIZE,
 }
 
@@ -268,6 +275,7 @@ def preset_to_config(preset_id: str) -> dict[str, Any]:
                 "ornamentGap": None,
                 "blur": 0,
                 "blurStart": 0.0,
+                "centerGlass": 0.0,
                 "size": SIZE,
             }
     raise ConfigError(f"未知预设：{preset_id}")
@@ -300,6 +308,9 @@ def _normalize_gradients(raw: Any, defaults: Mapping[str, Mapping[str, Any]]) ->
             target["color2"] = normalize_hex(entry["color2"], f"{prefix}.color2")
         if "pattern" in entry:
             pattern = entry["pattern"]
+            # 旧配置里的「斜纹」(stripes) 已由「放射纹」(rays) 取代，读取时自动迁移。
+            if pattern == "stripes":
+                pattern = "rays"
             if pattern not in GRADIENT_PATTERN_IDS:
                 raise ConfigError(f"{prefix}.pattern 需为 {' / '.join(GRADIENT_PATTERN_IDS)} 之一")
             target["pattern"] = pattern
@@ -385,6 +396,7 @@ def normalize_config(raw: Mapping[str, Any] | None = None) -> dict[str, Any]:
         ("blurStart", BLUR_START_MIN, BLUR_START_MAX),
         ("ringWidth", RING_WIDTH_MIN, RING_WIDTH_MAX),
         ("ringGap", RING_GAP_MIN, RING_GAP_MAX),
+        ("centerGlass", CENTER_GLASS_MIN, CENTER_GLASS_MAX),
     ):
         if key not in raw:
             continue
@@ -489,13 +501,17 @@ def _gradient_scalar(
         t = np.where(dist > dtype(1e-9), t, zero)
         return t.astype(dtype, copy=False)
 
-    s = dx * vx + dy * vy
-    if pattern == "stripes":
-        phase = s / dtype(STRIPE_PERIOD)
+    if pattern == "rays":
+        dist = np.sqrt(dx * dx + dy * dy)
+        # 主色光束沿方向角向外辐射：0° 向上、90° 向右（与线性/河流方向角一致）。
+        theta = np.arctan2(dy, dx) - dtype(angle) + dtype(math.pi / 2.0)
+        phase = dtype(RAY_COUNT) * theta / dtype(2.0 * math.pi)
         frac = phase - np.floor(phase)
         t = np.where(frac <= 0.5, frac * 2.0, (1.0 - frac) * 2.0)
+        t = np.where(dist > dtype(1e-9), t, zero)
         return t.astype(dtype, copy=False)
 
+    s = dx * vx + dy * vy
     if pattern == "ripple":
         dist = np.sqrt(dx * dx + dy * dy)
         wave = np.cos(dtype(2.0 * math.pi) * dist / dtype(RIPPLE_PERIOD))
@@ -708,8 +724,26 @@ def _layers_image(size: int, cfg: Mapping[str, Any]) -> tuple[np.ndarray, np.nda
     if center_grad is not None or base_grad is not None or center_rgb != base:
         cov = disk_cover(r, R_GOLD_IN)
         if center_grad is not None:
+            center_color2 = hex_to_rgb(center_grad["color2"])
             t = _gradient_scalar(center_grad["pattern"], center_grad, u, v, dtype)
-            _blend_gradient_inplace(img, center_rgb, hex_to_rgb(center_grad["color2"]), t, cov)
+            glass = float(cfg.get("centerGlass", 0.0))
+            if glass > 0:
+                # 毛玻璃：只把中心圆底自身填充的花纹/渐变高斯柔化，再按圆底轮廓裁切，
+                # 外圈图层与圆底边界保持清晰。
+                layer = np.empty_like(img)
+                _fill_gradient_inplace(layer, center_rgb, center_color2, t)
+                rgb8 = np.rint(np.clip(layer, 0.0, 255.0)).astype(np.uint8)
+                blurred = Image.fromarray(rgb8).filter(
+                    ImageFilter.GaussianBlur(radius=glass * scale)
+                )
+                blurred_arr = np.asarray(blurred, dtype=dtype)
+                inv = dtype(1.0) - cov
+                for channel in range(3):
+                    band = img[..., channel]
+                    band *= inv
+                    band += blurred_arr[..., channel] * cov
+            else:
+                _blend_gradient_inplace(img, center_rgb, center_color2, t, cov)
         else:
             _blend_inplace(img, center_rgb, cov)
 
@@ -863,7 +897,9 @@ def client_config() -> dict[str, Any]:
             "gradientAngleMax": GRADIENT_ANGLE_MAX,
             "gradientFocusMin": GRADIENT_FOCUS_MIN,
             "gradientFocusMax": GRADIENT_FOCUS_MAX,
-            "stripePeriod": STRIPE_PERIOD,
+            "rayCount": RAY_COUNT,
+            "centerGlassMin": CENTER_GLASS_MIN,
+            "centerGlassMax": CENTER_GLASS_MAX,
             "avatarBlurUiMax": AVATAR_BLUR_UI_MAX,
             "glassBlurDefault": GLASS_BLUR_DEFAULT,
             "glassBlurMax": GLASS_BLUR_MAX,

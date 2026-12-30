@@ -616,6 +616,7 @@ def test_partial_config_is_filled_with_defaults():
     assert cfg["size"] == 1024
     assert cfg["blur"] == 0.0
     assert cfg["blurStart"] == 0.0
+    assert cfg["centerGlass"] == 0.0
     assert set(cfg["gradients"]) == set(core.COLOR_KEYS)
     assert all(entry["enabled"] is False for entry in cfg["gradients"].values())
 
@@ -667,8 +668,12 @@ def test_client_config_exposes_presets_and_geometry():
         for key in core.COLOR_KEYS
     )
     assert [item["id"] for item in data["gradientPatterns"]] == [
-        "linear", "radial", "conic", "stripes", "ripple", "river", "tornado", "clouds",
+        "linear", "radial", "conic", "rays", "ripple", "river", "tornado", "clouds",
     ]
+    rays_meta = next(item for item in data["gradientPatterns"] if item["id"] == "rays")
+    assert rays_meta["name"] == "放射纹"
+    assert rays_meta["usesAngle"] is True
+    assert not any(item["name"] == "斜纹" for item in data["gradientPatterns"])
     assert all("name" in item and "desc" in item for item in data["gradientPatterns"])
     assert [item["usesAngle"] for item in data["gradientPatterns"]] == [
         True, False, True, True, False, True, True, False,
@@ -685,7 +690,9 @@ def test_client_config_exposes_presets_and_geometry():
     assert data["geometry"]["TORNADO_PITCH"] == core.TORNADO_PITCH
     assert data["geometry"]["DOT_COUNT"] == core.DOT_COUNT
     assert data["geometry"]["BLUR_START_FEATHER"] == core.BLUR_START_FEATHER
-    assert data["geometry"]["STRIPE_PERIOD"] == core.STRIPE_PERIOD
+    assert data["geometry"]["RAY_COUNT"] == core.RAY_COUNT
+    assert data["geometry"]["CENTER_GLASS_MIN"] == core.CENTER_GLASS_MIN
+    assert data["geometry"]["CENTER_GLASS_MAX"] == core.CENTER_GLASS_MAX
     assert data["geometry"]["RING_WIDTH_DEFAULT"] == 22
     assert data["geometry"]["RING_GAP_DEFAULT"] == 16
     assert data["geometry"]["RADIAL_BAND"] == 42
@@ -706,7 +713,9 @@ def test_client_config_exposes_presets_and_geometry():
     assert data["limits"]["gradientAngleMax"] == 360
     assert data["limits"]["gradientFocusMin"] == 0
     assert data["limits"]["gradientFocusMax"] == 1
-    assert data["limits"]["stripePeriod"] == core.STRIPE_PERIOD
+    assert data["limits"]["rayCount"] == core.RAY_COUNT
+    assert data["limits"]["centerGlassMin"] == core.CENTER_GLASS_MIN
+    assert data["limits"]["centerGlassMax"] == core.CENTER_GLASS_MAX
     assert data["limits"]["sizeMin"] == 128
     # 返回的是副本，外部修改不会污染模块内部表
     data["presets"][0]["colors"]["base"] = "#000000"
@@ -786,7 +795,7 @@ def test_gradient_with_same_primary_and_secondary_matches_solid():
             "background": {"enabled": True, "color2": "#000000", "pattern": "radial"},
             "base": {"enabled": True, "color2": "#05132E", "pattern": "linear"},
             "ring": {"enabled": True, "color2": "#FFFFFF", "pattern": "conic"},
-            "line": {"enabled": True, "color2": "#F0C84A", "pattern": "stripes"},
+            "line": {"enabled": True, "color2": "#F0C84A", "pattern": "rays"},
             "dot": {"enabled": True, "color2": "#F0C84A", "pattern": "linear"},
             "center": {"enabled": True, "color2": "#05132E", "pattern": "radial"},
         },
@@ -851,19 +860,126 @@ def test_conic_gradient_rotates_with_direction_and_focus():
     assert not np.array_equal(shifted, c90)
 
 
-def test_stripes_gradient_repeats_along_direction():
-    arr = render_array(_gradient_config("stripes", angle=90))
+def test_rays_gradient_repeats_around_focus():
+    arr = render_array(_gradient_config("rays", angle=0))
     profile = [_band_sample(arr, deg)[0] for deg in range(0, 360, 3)]
     assert max(profile) > 230
     assert min(profile) < 80
-    # 周期约为 0.24 个画布宽度，整圈环带应出现多次明暗起伏，而不是单调渐变。
+    # 12 条放射光束：整圈环带应出现多次明暗交替，而不是单调渐变。
     peaks = sum(1 for i in range(1, len(profile) - 1) if profile[i] > profile[i - 1] + 12 and profile[i] >= profile[i + 1] + 12)
     valleys = sum(1 for i in range(1, len(profile) - 1) if profile[i] < profile[i - 1] - 12 and profile[i] <= profile[i + 1] - 12)
-    assert peaks >= 2 and valleys >= 2
-    assert not np.array_equal(arr, render_array(_gradient_config("linear", angle=90)))
+    assert peaks >= 6 and valleys >= 6
+    # 方向角 0° 向上的主色光束位于正上方（Canvas 270°），相邻谷值在 15° 偏移处。
+    assert _band_sample(arr, 270)[0] > 220
+    assert _band_sample(arr, 285)[0] < 40
+    # 方向角 15°（顺时针）时主色光束转到正上方偏右 15°（Canvas 285°）。
+    rotated = render_array(_gradient_config("rays", angle=15))
+    assert not np.array_equal(arr, rotated)
+    assert _band_sample(rotated, 285)[0] > 220
+    assert _band_sample(rotated, 300)[0] < 40
+
+    def center_rays(angle=0, fx=0.5, fy=0.5):
+        return {
+            "size": 512,
+            "transparent": True,
+            "showRing": False,
+            "showLine": False,
+            "showDot": False,
+            "center": "#FFFFFF",
+            "gradients": {
+                "center": {
+                    "enabled": True,
+                    "color2": "#000000",
+                    "pattern": "rays",
+                    "angle": angle,
+                    "focusX": fx,
+                    "focusY": fy,
+                },
+            },
+        }
+
+    def polar(img, radius, deg):
+        rad = np.deg2rad(deg)
+        x = int(round(256 + radius * np.cos(rad)))
+        y = int(round(256 + radius * np.sin(rad)))
+        return int(img[y, x, 0])
+
+    # 光束从高亮位置向外辐射：同一角度上、不同半径处的明暗相位一致。
+    center = render_array(center_rays())
+    for radius in (60, 150):
+        assert polar(center, radius, 270) > 220
+        assert polar(center, radius, 285) < 40
+    # 方向角旋转光束，高亮位置改变放射原点。
+    assert polar(render_array(center_rays(angle=90)), 150, 0) > 220
+    shifted = render_array(center_rays(angle=0, fx=0.3, fy=0.4))
+    assert not np.array_equal(center, shifted)
+    assert not np.array_equal(arr, render_array(_gradient_config("linear", angle=0)))
 
 
-@pytest.mark.parametrize("pattern", ["ripple", "river", "tornado", "clouds"])
+def test_legacy_stripes_pattern_migrates_to_rays():
+    cfg = core.normalize_config({
+        "gradients": {"center": {"enabled": True, "color2": "#FF44AA", "pattern": "stripes", "angle": 40}},
+    })
+    assert cfg["gradients"]["center"]["pattern"] == "rays"
+    legacy = {
+        "size": 256,
+        "gradients": {"center": {"enabled": True, "color2": "#FF44AA", "pattern": "stripes", "angle": 40}},
+    }
+    migrated = {
+        "size": 256,
+        "gradients": {"center": {**legacy["gradients"]["center"], "pattern": "rays"}},
+    }
+    assert np.array_equal(render_array(legacy), render_array(migrated))
+
+
+def test_center_glass_softens_only_center_pattern():
+    base = {
+        "size": 512,
+        "transparent": True,
+        "showRing": True,
+        "showLine": True,
+        "showDot": True,
+        "dotCount": 48,
+        "gradients": {
+            "center": {"enabled": True, "color2": "#FF44AA", "pattern": "rays", "angle": 0},
+        },
+    }
+    clear = render_array({**base, "centerGlass": 0})
+    glass = render_array({**base, "centerGlass": 16})
+    assert clear.shape == glass.shape
+    assert np.array_equal(clear[..., 3], glass[..., 3])
+    assert not np.array_equal(clear, glass)
+
+    yy, xx = np.mgrid[0:512, 0:512]
+    radius = np.hypot(xx + 0.5 - 256, yy + 0.5 - 256)
+    inside = radius < 225  # 中心圆底内部（462/1024*512 ≈ 231，留出抗锯齿边界）
+    outside = radius > 235
+    assert np.any(clear[inside][:, :3] != glass[inside][:, :3])
+    assert np.array_equal(clear[outside], glass[outside])
+
+    # 柔化后中心区域的局部对比度应明显下降（毛玻璃观感）。
+    def local_contrast(img):
+        band = img[inside][:, 0].astype(float)
+        return float(np.std(band))
+
+    assert local_contrast(glass) < local_contrast(clear) * 0.8
+
+    # 纯色中心没有花纹可柔化，毛玻璃不改变结果（与旧渲染逐像素一致）。
+    solid_base = {**base, "gradients": {}}
+    assert np.array_equal(
+        render_array({**solid_base, "centerGlass": 0}),
+        render_array({**solid_base, "centerGlass": 24}),
+    )
+
+    strong = render_array({**base, "centerGlass": 32})
+    assert local_contrast(strong) < local_contrast(glass)
+
+    # 与全局圆内柔焦叠加时仍能正常工作。
+    blurred = render_array({**base, "centerGlass": 12, "blur": 6, "blurStart": 30})
+    assert blurred.shape == (512, 512, 4)
+
+
+@pytest.mark.parametrize("pattern", ["rays", "ripple", "river", "tornado", "clouds"])
 def test_new_gradient_patterns_render_distinct_textures(pattern):
     arr = render_array(_gradient_config(pattern, angle=90))
     linear = render_array(_gradient_config("linear", angle=90))
@@ -876,7 +992,7 @@ def test_new_gradient_patterns_render_distinct_textures(pattern):
     focused = render_array(_gradient_config(pattern, angle=90, fx=0.25, fy=0.35))
     assert not np.array_equal(arr, focused)
     rotated = render_array(_gradient_config(pattern, angle=20))
-    if pattern in ("river", "tornado"):
+    if pattern in ("rays", "river", "tornado"):
         assert not np.array_equal(arr, rotated)
     else:
         assert np.array_equal(arr, rotated)
@@ -944,7 +1060,7 @@ def test_gradient_works_with_hairline_dots_blur_and_other_sizes():
         "blurStart": 24,
         "gradients": {
             "line": {"enabled": True, "color2": "#FF00FF", "pattern": "conic", "angle": 60, "focusX": 0.5, "focusY": 0.5},
-            "ring": {"enabled": True, "color2": "#00FFFF", "pattern": "stripes", "angle": 0},
+            "ring": {"enabled": True, "color2": "#00FFFF", "pattern": "rays", "angle": 0},
             "center": {"enabled": True, "color2": "#00FF88", "pattern": "radial", "focusX": 0.3, "focusY": 0.7},
         },
     }

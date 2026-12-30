@@ -1,4 +1,4 @@
-/* 图片取色历史：localStorage 持久化 + 同页订阅，供图片取色弹窗、调色盘与左侧图层行共用。 */
+/* 图片取色历史：localStorage 持久化 + 同页订阅，供图片取色弹窗与调色盘共用。 */
 import { normalizeHex } from './color.js';
 
 export const IMAGE_COLOR_HISTORY_KEY = 'ring-atelier:image-eyedropper:v1';

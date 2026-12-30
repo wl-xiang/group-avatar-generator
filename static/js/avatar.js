@@ -5,8 +5,9 @@ const TAU = Math.PI * 2;
 
 let scratchCanvas = null;
 let blurLayerCanvas = null;
+let centerGlassCanvas = null;
 let proceduralCanvas = null;
-const PROCEDURAL_PATTERNS = new Set(['ripple', 'river', 'tornado', 'clouds']);
+const PROCEDURAL_PATTERNS = new Set(['rays', 'ripple', 'river', 'tornado', 'clouds']);
 const PROCEDURAL_MAX_EDGE = 384;
 
 function hexToRgbLocal(value) {
@@ -20,11 +21,6 @@ function hexToRgbLocal(value) {
 
 function rgbCss(rgb) {
   return `rgb(${Math.round(rgb[0])}, ${Math.round(rgb[1])}, ${Math.round(rgb[2])})`;
-}
-
-function mixRgb(a, b, t) {
-  const k = Math.max(0, Math.min(1, t));
-  return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
 }
 
 function clamp01(value, fallback = 0.5) {
@@ -99,6 +95,16 @@ function getOrnamentSlots(config, geometry) {
 function proceduralGradientT(pattern, angle, fx, fy, u, v, geometry) {
   const dx = u - fx;
   const dy = v - fy;
+  if (pattern === 'rays') {
+    const dist = Math.hypot(dx, dy);
+    // 与后端一致：主色光束沿方向角向外辐射（0° 向上、90° 向右）。
+    const theta = Math.atan2(dy, dx) - angle + Math.PI / 2;
+    const rays = geometry.RAY_COUNT ?? 12;
+    const phase = rays * theta / TAU;
+    const frac = phase - Math.floor(phase);
+    const t = frac <= 0.5 ? frac * 2 : (1 - frac) * 2;
+    return dist > 1e-9 ? t : 0;
+  }
   if (pattern === 'ripple') {
     const dist = Math.hypot(dx, dy);
     const period = geometry.RIPPLE_PERIOD ?? 0.16;
@@ -258,39 +264,6 @@ function getLayerPaint(ctx, key, config, geometry, ox, oy, scale) {
     return gradient;
   }
 
-  if (pattern === 'stripes') {
-    let extent = 0;
-    for (const [cx, cy] of corners) {
-      extent = Math.max(extent, Math.abs((cx - fx) * vx + (cy - fy) * vy));
-    }
-    const span = Math.max(1e-6, extent) * modelSize;
-    const sx = fxPx - vx * span;
-    const sy = fyPx - vy * span;
-    const ex = fxPx + vx * span;
-    const ey = fyPx + vy * span;
-    const gradient = ctx.createLinearGradient(sx, sy, ex, ey);
-    const period = geometry.STRIPE_PERIOD ?? 0.24;
-    const half = period / 2;
-    const stops = [];
-    for (let k = Math.ceil(-extent / half); k <= Math.floor(extent / half); k += 1) {
-      const s = k * half;
-      const p = (s + extent) / (2 * extent);
-      if (p >= 0 && p <= 1) stops.push({ p, s });
-    }
-    stops.push({ p: 0, s: -extent }, { p: 1, s: extent });
-    stops.sort((u, v) => u.p - v.p);
-    let lastP = -1;
-    for (const stop of stops) {
-      if (Math.abs(stop.p - lastP) < 1e-6) continue;
-      lastP = stop.p;
-      const phase = stop.s / period;
-      const frac = phase - Math.floor(phase);
-      const t = frac <= 0.5 ? frac * 2 : (1 - frac) * 2;
-      gradient.addColorStop(stop.p, rgbCss(mixRgb(a, b, t)));
-    }
-    return gradient;
-  }
-
   // linear：以高亮位置为主色亮带，沿方向角向两侧渐隐为辅色。
   let extent = 0;
   for (const [cx, cy] of corners) {
@@ -347,6 +320,16 @@ function getBlurLayerCanvas(width, height) {
   return blurLayerCanvas;
 }
 
+function getCenterGlassCanvas(width, height) {
+  if (typeof document === 'undefined') return null;
+  if (!centerGlassCanvas) centerGlassCanvas = document.createElement('canvas');
+  if (centerGlassCanvas.width !== width || centerGlassCanvas.height !== height) {
+    centerGlassCanvas.width = width;
+    centerGlassCanvas.height = height;
+  }
+  return centerGlassCanvas;
+}
+
 /**
  * 在 canvas 上绘制头像打底。
  * @param {HTMLCanvasElement} canvas 正方形画布（内部像素尺寸可任意）
@@ -383,11 +366,44 @@ export function drawAvatar(canvas, config, geometry) {
 
   const drawLayers = (target, ox, oy) => {
     fillCircle(target, ox, oy, rEdge, getLayerPaint(target, 'base', config, geometry, ox, oy, scale));
-    fillCircle(target, ox, oy, rCenter, getLayerPaint(target, 'center', config, geometry, ox, oy, scale));
+    drawCenterLayer(target, ox, oy);
     if (ring.show) {
       strokeRing(target, ox, oy, rRingMid, ringWidth, getLayerPaint(target, 'ring', config, geometry, ox, oy, scale));
     }
     drawOrnaments(target, ox, oy, scale, config, geometry);
+  };
+
+  // 中心圆底：开启毛玻璃时先把整张中心填充（含花纹/渐变）画到离屏画布，
+  // 再以圆底轮廓裁切并叠加 blur，得到与后端一致的内部柔化、边界清晰效果。
+  const drawCenterLayer = (target, ox, oy) => {
+    const glassPx = Math.max(0, Number(config.centerGlass) || 0) * scale;
+    const centerGrad = config.gradients && config.gradients.center;
+    if (glassPx > 0.01 && centerGrad && centerGrad.enabled === true) {
+      const w = target.canvas.width;
+      const h = target.canvas.height;
+      const layerCanvas = getCenterGlassCanvas(w, h);
+      const layerCtx = layerCanvas ? layerCanvas.getContext('2d') : null;
+      if (layerCtx) {
+        layerCtx.save();
+        layerCtx.setTransform(1, 0, 0, 1, 0, 0);
+        layerCtx.globalAlpha = 1;
+        layerCtx.filter = 'none';
+        layerCtx.clearRect(0, 0, w, h);
+        layerCtx.fillStyle = getLayerPaint(layerCtx, 'center', config, geometry, ox, oy, scale);
+        layerCtx.fillRect(0, 0, w, h);
+        layerCtx.restore();
+
+        target.save();
+        target.beginPath();
+        target.arc(ox, oy, rCenter, 0, TAU);
+        target.clip();
+        target.filter = `blur(${glassPx.toFixed(3)}px)`;
+        target.drawImage(layerCanvas, 0, 0);
+        target.restore();
+        return;
+      }
+    }
+    fillCircle(target, ox, oy, rCenter, getLayerPaint(target, 'center', config, geometry, ox, oy, scale));
   };
 
   const blurPx = Math.max(0, Number(config.blur) || 0) * scale;

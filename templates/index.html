@@ -225,6 +225,25 @@
             <p class="ornament-card__note" id="ornamentOrder">仅细衬线：位于外圈原位</p>
           </div>
 
+          <div class="ornament-card center-glass-card" id="centerGlassCard">
+            <div class="ornament-card__top">
+              <div class="ornament-card__title">
+                <strong>中心圆底</strong>
+                <span>毛玻璃效果 · 只柔化中心花纹</span>
+              </div>
+              <output class="value-badge value-badge--compact" id="centerGlassValue" for="centerGlassRange">0 px</output>
+            </div>
+            <div class="ornament-density center-glass-control">
+              <div class="ornament-density__top">
+                <label for="centerGlassRange">毛玻璃效果</label>
+                <span class="center-glass-hint">横向拖动调节</span>
+              </div>
+              <input class="range" id="centerGlassRange" type="range" min="0" max="32" step="1" value="0" aria-label="中心圆底毛玻璃效果">
+              <div class="range-scale"><span>清晰</span><span>柔化花纹</span><span>32 px</span></div>
+            </div>
+            <p class="ornament-card__note" id="centerGlassNote">柔化中心圆底的花纹与渐变，纯色时保持原样；外圈图层不受影响。</p>
+          </div>
+
           <div class="inline-setting">
             <div class="inline-setting__copy">
               <strong>透明画布</strong>

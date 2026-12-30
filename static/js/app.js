@@ -73,6 +73,8 @@ const el = {
   blurStartValue: $('blurStartValue'),
   glassBlurRange: $('glassBlurRange'),
   glassBlurValue: $('glassBlurValue'),
+  centerGlassRange: $('centerGlassRange'),
+  centerGlassValue: $('centerGlassValue'),
   presetGrid: $('presetGrid'),
   shuffleBtn: $('shuffleBtn'),
   presetLabel: $('presetLabel'),
@@ -175,7 +177,9 @@ function sanitizeGradientEntry(source, fallbackHex) {
   if (typeof source.enabled === 'boolean') clean.enabled = source.enabled;
   const secondary = normalizeHex(source.color2);
   if (secondary) clean.color2 = secondary;
-  if (GRADIENT_PATTERN_IDS.includes(source.pattern)) clean.pattern = source.pattern;
+  // 旧版状态里的「斜纹」已由「放射纹」取代，读取时自动迁移。
+  const pattern = source.pattern === 'stripes' ? 'rays' : source.pattern;
+  if (GRADIENT_PATTERN_IDS.includes(pattern)) clean.pattern = pattern;
   if (typeof source.angle === 'number' && Number.isFinite(source.angle)) {
     clean.angle = Math.round(clamp(source.angle, limits.gradientAngleMin, limits.gradientAngleMax));
   }
@@ -235,8 +239,8 @@ function cssGradientForKey(key) {
       return `radial-gradient(circle farthest-corner at ${fx}% ${fy}%, ${a} 0%, ${b} 100%)`;
     case 'conic':
       return `conic-gradient(from ${angle - 180}deg at ${fx}% ${fy}%, ${b} 0deg, ${a} 180deg, ${b} 360deg)`;
-    case 'stripes':
-      return `repeating-linear-gradient(${angle}deg, ${a} 0%, ${b} 12%, ${a} 24%)`;
+    case 'rays':
+      return `repeating-conic-gradient(from ${angle}deg at ${fx}% ${fy}%, ${a} 0deg 15deg, ${b} 15deg 30deg)`;
     case 'ripple':
       return `repeating-radial-gradient(circle at ${fx}% ${fy}%, ${a} 0%, ${b} 10%, ${a} 20%)`;
     case 'river':
@@ -281,6 +285,7 @@ function createDefaultState() {
     center: defaults.center,
     blur: defaults.blur,
     blurStart: defaults.blurStart,
+    centerGlass: typeof defaults.centerGlass === 'number' ? defaults.centerGlass : 0,
     uiBlur: limits.glassBlurDefault,
     size: defaults.size,
     preset: firstPreset ? firstPreset.id : 'custom',
@@ -351,6 +356,11 @@ function sanitizeState(raw) {
   if (typeof raw.blurStart === 'number' && Number.isFinite(raw.blurStart)) {
     clean.blurStart = Math.round(clamp(raw.blurStart, limits.blurStartMin, limits.blurStartMax));
   }
+  if (typeof raw.centerGlass === 'number' && Number.isFinite(raw.centerGlass)) {
+    const minGlass = limits.centerGlassMin ?? 0;
+    const maxGlass = limits.centerGlassMax ?? 32;
+    clean.centerGlass = Math.round(clamp(raw.centerGlass, minGlass, maxGlass));
+  }
   if (typeof raw.uiBlur === 'number' && Number.isFinite(raw.uiBlur)) {
     clean.uiBlur = Math.round(clamp(raw.uiBlur, 0, limits.glassBlurMax));
   }
@@ -412,6 +422,7 @@ function avatarConfig() {
     center: state.center,
     blur: state.blur,
     blurStart: state.blurStart,
+    centerGlass: state.centerGlass,
   };
 }
 
@@ -471,10 +482,6 @@ function renderLayerList() {
         </span>
         <span class="layer-hex" aria-hidden="true"></span>
         <svg class="layer-arrow" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-chevron"></use></svg>
-      </button>
-      <button type="button" class="layer-history-btn" data-layer-history="${layer.key}" aria-haspopup="menu" aria-expanded="false" aria-controls="colorHistoryMenu" aria-label="从图片取色历史中选择${layer.name}颜色" title="从图片取色历史中选择">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-history"></use></svg>
-        <span class="sr-only">从图片取色历史中选择</span>
       </button>
     </div>
   `).join('');
@@ -1027,6 +1034,10 @@ function applyState(options = {}) {
   el.glassBlurValue.textContent = formatPx(state.uiBlur);
   setRangeFill(el.glassBlurRange, (state.uiBlur / limits.glassBlurMax) * 100);
 
+  el.centerGlassRange.value = String(state.centerGlass);
+  el.centerGlassValue.textContent = formatPx(state.centerGlass);
+  setRangeFill(el.centerGlassRange, (state.centerGlass / limits.centerGlassMax) * 100);
+
   // 预设
   presetNodes.forEach((card, id) => {
     const active = id === state.preset;
@@ -1070,7 +1081,7 @@ const PATTERN_HINTS = {
   linear: '线性光带',
   radial: '径向光晕',
   conic: '锥形旋光',
-  stripes: '重复斜纹',
+  rays: '放射光束',
   ripple: '同心涟漪',
   river: '蜿蜒河道',
   tornado: '螺旋风带',
@@ -1363,31 +1374,8 @@ function updateFocusFromPointer(event) {
 /* --------------------------------------------------------------------------
    调色盘交互
    -------------------------------------------------------------------------- */
-function applyHistoryColorToLayer(key, hex) {
-  const normalized = normalizeHex(hex);
-  if (!normalized || !LAYER_BY_KEY[key]) return;
-  if (key === 'background' && state.transparent) state.transparent = false;
-  state[key] = normalized;
-  applyState({
-    pickerSync: pickerOpen && pickerLayer === key ? 'preserve' : 'derive',
-    skipPickerReposition: true,
-  });
-  showToast(`已从取色历史选用 ${normalized} 到${LAYER_BY_KEY[key].name}`);
-}
-
 function bindPickerEvents() {
   el.layerList.addEventListener('click', (event) => {
-    const historyBtn = event.target.closest('.layer-history-btn');
-    if (historyBtn) {
-      const key = historyBtn.dataset.layerHistory;
-      if (!key || !LAYER_BY_KEY[key] || !historyMenu) return;
-      if (pickerOpen) closePicker();
-      historyMenu.openFor(historyBtn, {
-        align: 'end',
-        onSelect: (hex) => applyHistoryColorToLayer(key, hex),
-      });
-      return;
-    }
     const row = event.target.closest('.layer-row');
     if (!row) return;
     const key = row.dataset.layer;
@@ -1968,6 +1956,15 @@ function bindEvents() {
     applyState({ pickerSync: 'preserve', skipPickerReposition: true });
   });
 
+  el.centerGlassRange.addEventListener('input', () => {
+    state.centerGlass = Math.round(clamp(
+      Number(el.centerGlassRange.value),
+      limits.centerGlassMin ?? 0,
+      limits.centerGlassMax ?? 32,
+    ));
+    applyState({ pickerSync: 'preserve', skipPickerReposition: true });
+  });
+
   el.presetGrid.addEventListener('click', (event) => {
     const card = event.target.closest('.preset-card');
     if (!card) return;
@@ -2006,6 +2003,7 @@ function bindEvents() {
 function init() {
   el.avatarBlurRange.max = String(limits.avatarBlurUiMax);
   el.glassBlurRange.max = String(limits.glassBlurMax);
+  el.centerGlassRange.max = String(limits.centerGlassMax ?? 32);
 
   renderLayerList();
   renderPresetGrid();

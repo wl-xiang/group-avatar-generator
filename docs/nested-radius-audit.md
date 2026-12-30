@@ -131,14 +131,13 @@ d = s + p
 | `.history-menu` → `.history-menu__empty`（历史空态框） | 14px | 1px | 四边 8px | 9px | `0.5R < d ≤ 1.25R` | **7px**（`0.5R`） | — |
 | `.history-menu__item` → `.history-menu__select` / `.history-menu__copy` | 7px | 1px | 四边 2px | 3px | `d ≤ 0.5R`（3.5px） | **4px**（`7-3`） | 复制按钮 `28/2=14px`；选择区高约 34px |
 | `.color-zoom`（叠加在舞台右下角的缩放胶囊）→ `.color-zoom__btn` | 胶囊有效 R=18px（高 36px） | 1px | 四边 4px | 5px | `d ≤ 0.5R`（9px） | **13px**（`18-5`，26px 按钮取 `999px` 即 13px，与同心公式重合） | 13px |
-| `.layer-item` → `.layer-row` / `.layer-history-btn`（新增图层历史按钮） | 无圆角容器（flex 布局，间距 6px） | — | — | — | 独立同级控件，不与 `.layer-row` 嵌套 | 均沿用 `--radius-control`（桌面 14px / 移动端 12px） | 历史按钮宽 34px（≤420px 为 32px），短边上限 17/16px，不触发 |
-| `.panel` → `.layer-history-btn`（作为面板内独立控件校验） | 28px（移动端 24px） | 1px | 水平 20px（移动端 16px，≤420px 为 13px） | 21px（17px / 14px） | 均落入 `0.5R < d ≤ 1.25R` | **14px / 12px / 12px** | 17px / 16px / 16px |
+| `.layer-item` → `.layer-row`（图层横条） | 无圆角容器（仅包含单个 `.layer-row`） | — | — | — | 独立控件，不与父容器嵌套 | 沿用 `--radius-control`（桌面 14px / 移动端 12px） | 行高 ≥ 28px，不触发 |
 | `.pattern-option` → `.pattern-option__glyph`（8 种花纹缩略图） | 9px | 1px | 水平 4px；垂直上 5px / 下 4px | 5–6px | `0.5R < d ≤ 1.25R`（4.5–11.25） | **4.5px**（`0.5R`） | 13/2=6.5px |
 
 说明：
 
 - `.history-menu` 为 `position: fixed` 的独立浮层（`R=14px`、`1px` 描边、`8px` 内边距），列表 `.history-menu__list` 与菜单头 `.history-menu__head` 均无圆角底色，不参与嵌套；列表 `padding-right: 2px` 让左右 `d` 分别为 9px 与 11px，但都落在同一中间区间，统一取 `7px`。条目内边距由 3px 调整为 2px，使内部按钮精确按 `R-d = 7-3 = 4px` 收敛；色块 `.history-menu__swatch` 保持 `50%` 圆形。
-- `.layer-history-btn` 与 `.layer-row` 是 `.layer-item` 下的同级控件（中间 6px 间距），不构成父子嵌套；其描边与圆角沿用 `--radius-control`，与左侧图层行、内联设置卡片保持同一 `14px / 12px` 档位。
+- 左侧图层横条右侧的 `.layer-history-btn`（图片取色历史按钮）已按第三轮要求整体移除，`.layer-item` 内仅保留 `.layer-row` 单控件，沿用 `--radius-control` 档位；调色盘 `#pickerHistoryBtn` 与图片取色弹窗 `#colorHistorySelectBtn` 保留。
 - `.color-zoom` 位于 `.color-stage` 右下角 `right/bottom: 10px`，属于叠加的独立胶囊控件（`border-radius: 999px` 属胶囊例外）；其内部三个按钮与数值输出保持胶囊/无底色，26px 按钮在 36px 外胶囊内按 `18-1-4=13px` 正圆收敛。`.color-zoom__value` 与 `.color-zoom__divider` 无底色、无圆角。
 - `.ornament-density` 新增「装饰距 Logo 边缘」一行复用既有 `.ornament-density` 结构（无底色、无圆角的布局容器，位于 `.ornament-card` 内）；滑块与 `.value-badge` 沿用既有圆形滑块与 7px 徽章。
 - `.color-toolbar__actions` 仅改为允许换行（`flex-wrap: wrap`），内含按钮均为独立胶囊/图标按钮；`#colorHistorySelectBtn` 为独立胶囊按钮（`999px`），不新增嵌套圆角容器。调色盘 `#pickerHistoryBtn` 为 `.picker__values` 下的独立图标胶囊按钮，不改变 `.picker__values` 与相邻按钮的既有几何。
@@ -146,4 +145,15 @@ d = s + p
 ## 第二轮实现位置补充
 
 - `templates/index.html`：`#ornamentGapRow`（装饰距 Logo 滑条）、`#colorStageZoom`（`−` / 百分比 / `+` / `适应`）、`#pickerHistoryBtn`、`#colorHistorySelectBtn`、`#colorHistoryMenu`。
-- `static/js/eyedropper.js`：`stageView` 缩放/平移、`applyStageView() / setStageZoom() / stepStageZoom() / resetStageView()`、`endStagePan()`；`static/js/image-color-history.js` 共享历史存储；`static/js/color-history-menu.js` 下拉菜单控制器；`static/js/app.js` 图层历史按钮、调色盘历史按钮、装饰距 Logo 滑条与渐变新花纹；`static/css/style.css` 对应 `.history-menu*` / `.layer-history-btn` / `.color-zoom*` / `.pattern-option__glyph--*` 规则。
+- `static/js/eyedropper.js`：`stageView` 缩放/平移、`applyStageView() / setStageZoom() / stepStageZoom() / resetStageView()`、`endStagePan()`；`static/js/image-color-history.js` 共享历史存储；`static/js/color-history-menu.js` 下拉菜单控制器；`static/js/app.js` 调色盘历史按钮、装饰距 Logo 滑条与渐变花纹；`static/css/style.css` 对应 `.history-menu*` / `.color-zoom*` / `.pattern-option__glyph--*` 规则。
+
+## 第三轮调整（斜纹改放射纹、中心圆底毛玻璃滑条、移除图层历史按钮）
+
+| 嵌套对（父 → 子） | 父 R | 描边 | 内间距 | d | 区间判定 | 修改后 r | 短边上限 |
+| --- | ---: | ---: | ---: | ---: | --- | ---: | ---: |
+| `.ornament-card#centerGlassCard` → `.center-glass-control`（新增中心圆底毛玻璃滑条区） | 与既有 `.ornament-card` 相同（桌面 18px / 移动端 12px） | 1px | 16px（桌面）/ 13px（移动端） | 17px / 14px | 与既有 `.ornament-card` 内 `.ornament-density` 完全一致 | 沿用既有 `.ornament-card` 档位（无新增圆角容器） | `.range` 为既有圆形滑块；`.value-badge` 沿用 7px 徽章 |
+| `.pattern-option` → `.pattern-option__glyph--rays`（放射纹缩略图） | 9px | 1px | 水平 4px；垂直上 5px / 下 4px | 5–6px | `0.5R < d ≤ 1.25R`（4.5–11.25） | **4.5px**（`0.5R`） | 13/2=6.5px |
+
+- `#centerGlassCard` 复用既有 `.ornament-card` 卡片样式与 `.ornament-density` 布局，只新增 `.center-glass-hint` 纯文本提示（无底色、无圆角），未引入新的嵌套圆角关系。
+- `.layer-history-btn` 相关 CSS（含 `≤420px` 宽度规则）已从 `style.css` 删除；左侧六个图层横条只保留 `.layer-row`，其右侧不再有历史按钮。
+- `templates/index.html`：新增 `#centerGlassCard`、`#centerGlassRange`、`#centerGlassValue`、`#centerGlassNote`；`static/js/avatar.js` 新增放射纹程序化绘制与中心圆底离屏毛玻璃绘制；`avatar_core.py` 新增 `rays` 花纹、`centerGlass` 校验与渲染。

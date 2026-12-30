@@ -61,6 +61,10 @@ def test_index_renders_workspace(client):
     assert 'id="ornamentGapRange"' in html
     assert 'id="ornamentGapValue"' in html
     assert 'id="ornamentGapMaxLabel"' in html
+    assert 'id="centerGlassCard"' in html
+    assert 'id="centerGlassRange"' in html
+    assert 'id="centerGlassValue"' in html
+    assert "毛玻璃效果" in html
     assert "六个图层彼此独立" in html
     assert "圆点虚线可单独调色" in html
     assert 'id="blurStartRange"' in html
@@ -202,6 +206,27 @@ def test_render_accepts_ring_options_and_hidden_expansion(client):
     assert not np.array_equal(visible, moved)
 
 
+def test_render_accepts_center_glass(client):
+    payload = {
+        "size": 256,
+        "centerGlass": 12,
+        "gradients": {
+            "center": {"enabled": True, "color2": "#FF44AA", "pattern": "rays", "angle": 30},
+        },
+    }
+    response = client.post("/api/render", json=payload)
+    assert response.status_code == 200
+    arr = np.asarray(Image.open(io.BytesIO(response.data)).convert("RGBA"))
+    assert np.array_equal(arr, np.asarray(core.render_avatar(payload)))
+    clear = np.asarray(core.render_avatar({**payload, "centerGlass": 0}))
+    assert not np.array_equal(arr, clear)
+    # 只影响中心圆底内部，外圈与透明度保持不变。
+    assert np.array_equal(arr[..., 3], clear[..., 3])
+    yy, xx = np.mgrid[0:256, 0:256]
+    outside_center = np.hypot(xx + 0.5 - 128, yy + 0.5 - 128) > 120
+    assert np.array_equal(arr[outside_center], clear[outside_center])
+
+
 def test_render_accepts_ornament_gap_and_new_patterns(client):
     payload = {"size": 256, "showLine": True, "showDot": True, "ornamentGap": 10}
     response = client.post("/api/render", json=payload)
@@ -249,7 +274,7 @@ def test_render_accepts_gradient_options(client):
     assert bad.status_code == 400
     assert "pattern" in bad.get_json()["error"]
 
-    payload["gradients"]["background"]["pattern"] = "stripes"
+    payload["gradients"]["background"]["pattern"] = "rays"
     response = client.post("/api/render", json=payload)
     assert response.status_code == 200
     image = Image.open(io.BytesIO(response.data)).convert("RGBA")
@@ -280,7 +305,7 @@ def test_render_accepts_independent_dot_color_and_gradient(client):
     assert not np.array_equal(image, recolored)
     graded_payload = {
         **base_payload,
-        "gradients": {"dot": {"enabled": True, "color2": "#2200FF", "pattern": "stripes", "angle": 60}},
+        "gradients": {"dot": {"enabled": True, "color2": "#2200FF", "pattern": "rays", "angle": 60}},
     }
     graded_response = client.post("/api/render", json=graded_payload)
     assert graded_response.status_code == 200
@@ -348,6 +373,10 @@ def test_render_small_sizes(client, size):
         {"ornamentGap": 40},
         {"ornamentGap": "10"},
         {"ornamentGap": True},
+        {"centerGlass": -1},
+        {"centerGlass": 33},
+        {"centerGlass": "8"},
+        {"centerGlass": True},
         {"gradients": "rainbow"},
         {"gradients": {"glow": {"enabled": True}}},
         {"gradients": {"base": {"pattern": "diamond"}}},
