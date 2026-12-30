@@ -331,6 +331,47 @@ def test_ring_hidden_expansion_uses_configured_ring_outer_radius_with_original_f
     assert core.ornament_slots(wide) == {"line": 501.5, "dot": 489.5}
 
 
+def test_ornament_gap_moves_pair_and_overrides_hidden_expansion():
+    cfg = core.normalize_config({"showRing": True, "showLine": True, "showDot": True, "ornamentGap": 8})
+    assert cfg["ornamentGap"] == 8.0
+    assert core.ornament_slots(cfg) == {"line": 470.0, "dot": 458.0}
+    assert core.ornament_slots({**cfg, "swapOrnaments": True}) == {"line": 458.0, "dot": 470.0}
+    assert core.ornament_slots({**cfg, "showLine": False}) == {"line": None, "dot": 470.0}
+    assert core.ornament_slots({**cfg, "showDot": False}) == {"line": 470.0, "dot": None}
+    # 显式指定 ornamentGap 后，即使粗环隐藏也不再自动外延，仍按指定距 Logo 边缘放置。
+    hidden = core.normalize_config({"showRing": False, "showLine": True, "showDot": True, "ornamentGap": 8})
+    assert core.ornament_slots(hidden) == {"line": 470.0, "dot": 458.0}
+    # null 表示恢复自动规则，与省略字段一致。
+    auto = core.normalize_config({"showRing": False, "showLine": True, "showDot": True, "ornamentGap": None})
+    assert auto["ornamentGap"] is None
+    assert core.ornament_slots(auto) == {"line": 497.5, "dot": 485.5}
+
+
+def test_ornament_gap_render_changes_ring_pixels_and_default_stays_identical():
+    base = {
+        "background": "#112233",
+        "base": "#102030",
+        "ring": "#AA00BB",
+        "line": "#00CC88",
+        "dot": "#FF44AA",
+        "center": "#FFEEDD",
+        "transparent": False,
+        "showRing": True,
+        "showLine": True,
+        "showDot": True,
+        "size": 1024,
+    }
+    default_arr = render_array(base)
+    auto_arr = render_array({**base, "ornamentGap": None})
+    assert np.array_equal(default_arr, auto_arr)
+    moved_arr = render_array({**base, "ornamentGap": 10})
+    assert not np.array_equal(default_arr, moved_arr)
+    # 默认细衬线在 R≈463.5 处为线色；外移到距 Logo 10 px（中心 R472）后该半径附近让位给环距留白。
+    assert tuple(int(v) for v in default_arr[48, 512, :3]) == core.hex_to_rgb("#00CC88")
+    assert tuple(int(v) for v in moved_arr[48, 512, :3]) == core.hex_to_rgb("#102030")
+    assert tuple(int(v) for v in moved_arr[39, 512, :3]) == core.hex_to_rgb("#00CC88")  # R≈472.5
+
+
 def test_ring_gap_and_width_move_ring_radii():
     base_config = {
         "background": "#112233",
@@ -481,6 +522,7 @@ def test_preset_helper_and_default_config():
     assert cfg["dotCount"] == core.DOT_COUNT
     assert cfg["ringWidth"] == core.RING_WIDTH_DEFAULT
     assert cfg["ringGap"] == core.RING_GAP_DEFAULT
+    assert cfg["ornamentGap"] is None
     assert cfg["blur"] == 0
     assert cfg["blurStart"] == 0.0
     with pytest.raises(core.ConfigError):
@@ -511,6 +553,11 @@ def test_preset_helper_and_default_config():
         ({"ringGap": "16"}, "ringGap"),
         ({"ringGap": float("nan")}, "ringGap"),
         ({"ringWidth": 30, "ringGap": 20}, "之和"),
+        ({"ornamentGap": -0.5}, "ornamentGap"),
+        ({"ornamentGap": 40}, "ornamentGap"),
+        ({"ornamentGap": "6"}, "ornamentGap"),
+        ({"ornamentGap": True}, "ornamentGap"),
+        ({"ornamentGap": float("nan")}, "ornamentGap"),
         ({"dotCount": 23}, "dotCount"),
         ({"dotCount": 181}, "dotCount"),
         ({"dotCount": 72.5}, "dotCount"),
@@ -607,6 +654,7 @@ def test_client_config_exposes_presets_and_geometry():
     assert data["default"]["showRing"] is True
     assert data["default"]["ringWidth"] == 22.0
     assert data["default"]["ringGap"] == 16.0
+    assert data["default"]["ornamentGap"] is None
     assert data["default"]["showLine"] is True
     assert data["default"]["showDot"] is False
     assert data["default"]["swapOrnaments"] is False
@@ -618,12 +666,23 @@ def test_client_config_exposes_presets_and_geometry():
         data["default"]["gradients"][key]["color2"] == data["default"][key]
         for key in core.COLOR_KEYS
     )
-    assert [item["id"] for item in data["gradientPatterns"]] == ["linear", "radial", "conic", "stripes"]
+    assert [item["id"] for item in data["gradientPatterns"]] == [
+        "linear", "radial", "conic", "stripes", "ripple", "river", "tornado", "clouds",
+    ]
     assert all("name" in item and "desc" in item for item in data["gradientPatterns"])
-    assert [item["usesAngle"] for item in data["gradientPatterns"]] == [True, False, True, True]
+    assert [item["usesAngle"] for item in data["gradientPatterns"]] == [
+        True, False, True, True, False, True, True, False,
+    ]
     assert data["geometry"]["R_EDGE"] == core.R_EDGE
     assert data["geometry"]["ORNAMENT_OUTER_MID"] == core.ORNAMENT_OUTER_MID
     assert data["geometry"]["ORNAMENT_INNER_MID"] == core.ORNAMENT_INNER_MID
+    assert data["geometry"]["ORNAMENT_LOGO_GAP_DEFAULT"] == core.ORNAMENT_LOGO_GAP_DEFAULT
+    assert data["geometry"]["ORNAMENT_GAP_MIN"] == core.ORNAMENT_GAP_MIN
+    assert data["geometry"]["ORNAMENT_GAP_MAX"] == core.ORNAMENT_GAP_MAX
+    assert data["geometry"]["RIPPLE_PERIOD"] == core.RIPPLE_PERIOD
+    assert data["geometry"]["RIVER_WIDTH"] == core.RIVER_WIDTH
+    assert data["geometry"]["TORNADO_ARMS"] == core.TORNADO_ARMS
+    assert data["geometry"]["TORNADO_PITCH"] == core.TORNADO_PITCH
     assert data["geometry"]["DOT_COUNT"] == core.DOT_COUNT
     assert data["geometry"]["BLUR_START_FEATHER"] == core.BLUR_START_FEATHER
     assert data["geometry"]["STRIPE_PERIOD"] == core.STRIPE_PERIOD
@@ -635,6 +694,9 @@ def test_client_config_exposes_presets_and_geometry():
     assert data["limits"]["ringGapMin"] == 0
     assert data["limits"]["ringGapMax"] == 38
     assert data["limits"]["ringBand"] == 42
+    assert data["limits"]["ornamentGapMin"] == 0
+    assert data["limits"]["ornamentGapMax"] == 39.5
+    assert data["limits"]["ornamentGapDefault"] == 2
     assert data["limits"]["sizeOptions"] == [128, 256, 512, 1024, 2048, 4096]
     assert data["limits"]["dotCountMin"] == 24
     assert data["limits"]["dotCountMax"] == 180
@@ -799,6 +861,77 @@ def test_stripes_gradient_repeats_along_direction():
     valleys = sum(1 for i in range(1, len(profile) - 1) if profile[i] < profile[i - 1] - 12 and profile[i] <= profile[i + 1] - 12)
     assert peaks >= 2 and valleys >= 2
     assert not np.array_equal(arr, render_array(_gradient_config("linear", angle=90)))
+
+
+@pytest.mark.parametrize("pattern", ["ripple", "river", "tornado", "clouds"])
+def test_new_gradient_patterns_render_distinct_textures(pattern):
+    arr = render_array(_gradient_config(pattern, angle=90))
+    linear = render_array(_gradient_config("linear", angle=90))
+    solid = render_array({**_gradient_config(pattern), "gradients": {}})
+    assert np.array_equal(arr[..., 3], linear[..., 3])  # 花纹不改变轮廓 alpha
+    diff = np.any(arr[..., :3] != linear[..., :3], axis=-1)
+    assert int(diff.sum()) > 800
+    assert not np.array_equal(arr, solid)
+    # 同一花纹换方向角/高亮位置应产生可观察变化（无方向角的花纹换角度不变、换焦点会变）。
+    focused = render_array(_gradient_config(pattern, angle=90, fx=0.25, fy=0.35))
+    assert not np.array_equal(arr, focused)
+    rotated = render_array(_gradient_config(pattern, angle=20))
+    if pattern in ("river", "tornado"):
+        assert not np.array_equal(arr, rotated)
+    else:
+        assert np.array_equal(arr, rotated)
+    # 图案应包含双色渐变的中间过渡，而不是简单二值化条纹。
+    band = arr[..., :3].reshape(-1, 3)
+    midtones = np.count_nonzero((band[:, 0] > 40) & (band[:, 0] < 215))
+    assert midtones > 500
+
+
+def test_ripple_and_tornado_are_radially_textured():
+    def center_pattern(pattern, angle=90):
+        return {
+            "size": 512,
+            "transparent": True,
+            "showRing": False,
+            "showLine": False,
+            "showDot": False,
+            "center": "#FFFFFF",
+            "gradients": {
+                "center": {
+                    "enabled": True,
+                    "color2": "#000000",
+                    "pattern": pattern,
+                    "angle": angle,
+                    "focusX": 0.5,
+                    "focusY": 0.5,
+                },
+            },
+        }
+
+    def polar(arr, radius, deg):
+        rad = np.deg2rad(deg)
+        x = int(round(256 + radius * np.cos(rad)))
+        y = int(round(256 + radius * np.sin(rad)))
+        return int(arr[y, x, 0])
+
+    ripple = render_array(center_pattern("ripple"))
+    profile = [ripple[256 + r, 256, 0] for r in range(6, 222, 4)]
+    # 从中心向外应出现多次明暗交替，并且同一半径不同角度基本一致。
+    diffs = np.diff(np.asarray(profile, dtype=int))
+    assert np.count_nonzero(diffs > 8) >= 2 and np.count_nonzero(diffs < -8) >= 2
+    same_ring = [polar(ripple, 150, deg) for deg in (0, 90, 180, 270)]
+    # 像素中心取整会带来约 1px 的径向偏差，水波纹较陡处允许 ≤ 12 的色阶误差。
+    assert max(same_ring) - min(same_ring) <= 12
+
+    tornado = render_array(center_pattern("tornado", angle=90))
+    ring = [polar(tornado, 150, deg) for deg in range(0, 360, 5)]
+    assert max(ring) > 230 and min(ring) < 30
+    # 螺旋纹理绕中心多圈，环带上应多次穿越中灰阈值（峰谷成对出现）。
+    crossings = sum(
+        1
+        for i in range(len(ring))
+        if (ring[i] - 128) * (ring[(i + 1) % len(ring)] - 128) < 0
+    )
+    assert crossings >= 4
 
 
 def test_gradient_works_with_hairline_dots_blur_and_other_sizes():

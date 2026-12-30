@@ -12,6 +12,8 @@ import {
   ambientTone,
 } from './color.js';
 import { drawAvatar } from './avatar.js';
+import { initImageEyedropper } from './eyedropper.js';
+import { initColorHistoryMenu } from './color-history-menu.js';
 
 /* --------------------------------------------------------------------------
    启动配置：由 Flask 模板注入，前后端共用同一份预设与几何
@@ -59,6 +61,10 @@ const el = {
   dotDensityRow: $('dotDensityRow'),
   dotDensityRange: $('dotDensityRange'),
   dotDensityValue: $('dotDensityValue'),
+  ornamentGapRow: $('ornamentGapRow'),
+  ornamentGapRange: $('ornamentGapRange'),
+  ornamentGapValue: $('ornamentGapValue'),
+  ornamentGapMaxLabel: $('ornamentGapMaxLabel'),
   swapOrnamentsBtn: $('swapOrnamentsBtn'),
   ornamentOrder: $('ornamentOrder'),
   avatarBlurRange: $('avatarBlurRange'),
@@ -116,8 +122,11 @@ const el = {
   hexInput: $('hexInput'),
   rgbReadout: $('rgbReadout'),
   eyedropperBtn: $('eyedropperBtn'),
+  pickerHistoryBtn: $('pickerHistoryBtn'),
   copyHexBtn: $('copyHexBtn'),
   quickSwatches: $('quickSwatches'),
+  colorModal: $('colorModal'),
+  colorHistoryMenu: $('colorHistoryMenu'),
   toastRegion: $('toastRegion'),
 };
 
@@ -141,6 +150,7 @@ let svDragging = false;
 let focusDragging = false;
 let viewportRaf = 0;
 let exporting = false;
+let historyMenu = null;
 
 // 预览视口缩放/平移仅影响查看，不写入头像配置与导出图。
 const view = { zoom: 1, panX: 0, panY: 0 };
@@ -227,6 +237,14 @@ function cssGradientForKey(key) {
       return `conic-gradient(from ${angle - 180}deg at ${fx}% ${fy}%, ${b} 0deg, ${a} 180deg, ${b} 360deg)`;
     case 'stripes':
       return `repeating-linear-gradient(${angle}deg, ${a} 0%, ${b} 12%, ${a} 24%)`;
+    case 'ripple':
+      return `repeating-radial-gradient(circle at ${fx}% ${fy}%, ${a} 0%, ${b} 10%, ${a} 20%)`;
+    case 'river':
+      return `radial-gradient(ellipse 72% 26% at 30% 45%, ${a} 0%, transparent 72%), radial-gradient(ellipse 66% 28% at 68% 62%, ${a} 0%, transparent 70%), ${b}`;
+    case 'tornado':
+      return `radial-gradient(circle at ${fx}% ${fy}%, transparent 0 12%, rgba(5, 8, 14, 0.32) 90%), repeating-conic-gradient(from ${angle}deg at ${fx}% ${fy}%, ${a} 0deg 38deg, ${b} 38deg 76deg)`;
+    case 'clouds':
+      return `radial-gradient(ellipse 58% 62% at 28% 38%, ${a} 0%, transparent 72%), radial-gradient(ellipse 60% 60% at 72% 55%, ${a} 0%, transparent 74%), radial-gradient(ellipse 55% 55% at 45% 80%, ${b} 0%, transparent 72%), ${b}`;
     default:
       return `linear-gradient(${angle}deg, ${b} 0%, ${a} 50%, ${b} 100%)`;
   }
@@ -254,6 +272,7 @@ function createDefaultState() {
     dotCount: defaults.dotCount,
     ringWidth: defaults.ringWidth,
     ringGap: defaults.ringGap,
+    ornamentGap: typeof defaults.ornamentGap === 'number' ? defaults.ornamentGap : null,
     gradients: cloneGradients(defaults.gradients, defaults),
     base: defaults.base,
     ring: defaults.ring,
@@ -318,6 +337,14 @@ function sanitizeState(raw) {
   if (clean.ringGap + clean.ringWidth > limits.ringBand) {
     clean.ringWidth = Math.max(limits.ringWidthMin, limits.ringBand - clean.ringGap);
   }
+  // ornamentGap 为 null 表示沿用自动规则（粗环显示时距 Logo 2 px；隐藏时随粗环外沿外延）。
+  if (raw.ornamentGap === null) {
+    clean.ornamentGap = null;
+  } else if (typeof raw.ornamentGap === 'number' && Number.isFinite(raw.ornamentGap)) {
+    const minGap = limits.ornamentGapMin ?? 0;
+    const maxGap = limits.ornamentGapMax ?? 39.5;
+    clean.ornamentGap = Math.round(clamp(raw.ornamentGap, minGap, maxGap) * 2) / 2;
+  }
   if (typeof raw.blur === 'number' && Number.isFinite(raw.blur)) {
     clean.blur = Math.round(clamp(raw.blur, limits.blurMin, limits.avatarBlurUiMax));
   }
@@ -376,6 +403,7 @@ function avatarConfig() {
     dotCount: state.dotCount,
     ringWidth: state.ringWidth,
     ringGap: state.ringGap,
+    ornamentGap: state.ornamentGap,
     gradients: cloneGradients(state.gradients, state),
     base: state.base,
     ring: state.ring,
@@ -390,10 +418,12 @@ function avatarConfig() {
 function getOrnamentOrderText() {
   const { showRing, showLine, showDot, swapOrnaments } = state;
   if (!showLine && !showDot) return showRing ? '两项均已隐藏' : '粗环与两项装饰均已隐藏';
-  const prefix = showRing ? '' : '粗环已隐藏 · 装饰向外延展：';
-  if (!showLine) return `${prefix}仅圆点虚线${showRing ? '外撑至原细衬线位' : '位于外圈'}`;
-  if (!showDot) return `${prefix}仅细衬线${showRing ? '位于外圈原位' : '位于外圈'}`;
-  return `${prefix}${swapOrnaments ? '外圈 圆点虚线 · 内圈 细衬线' : '外圈 细衬线 · 内圈 圆点虚线'}`;
+  const prefix = showRing ? '' : '粗环已隐藏 · ';
+  let text;
+  if (!showLine) text = `${prefix}仅圆点虚线${showRing ? '外撑至原细衬线位' : '位于外圈'}`;
+  else if (!showDot) text = `${prefix}仅细衬线${showRing ? '位于外圈原位' : '位于外圈'}`;
+  else text = `${prefix}${swapOrnaments ? '外圈 圆点虚线 · 内圈 细衬线' : '外圈 细衬线 · 内圈 圆点虚线'}`;
+  return `${text} · 外圈距 Logo ${formatRadius(currentOrnamentGap())} px`;
 }
 
 function formatRadius(value) {
@@ -406,20 +436,47 @@ function currentRingGeometry() {
   return { inner, outer: inner + state.ringWidth };
 }
 
+/** 自动规则下的装饰外圈中心线到 Logo 边缘（R462）的距离，与 avatar_core.ornament_slots 一致。 */
+function ornamentAutoGap() {
+  const base = geometry.ORNAMENT_LOGO_GAP_DEFAULT ?? (geometry.ORNAMENT_OUTER_MID - geometry.R_GOLD_IN);
+  if (state.showRing) return base;
+  const half = Math.max(geometry.ORNAMENT_THICKNESS, geometry.DOT_DIAMETER) / 2;
+  const ring = currentRingGeometry();
+  return Math.max(base, ring.outer - half - geometry.R_GOLD_IN);
+}
+
+function currentOrnamentGap() {
+  if (typeof state.ornamentGap === 'number' && Number.isFinite(state.ornamentGap)) return state.ornamentGap;
+  return ornamentAutoGap();
+}
+
+function ornamentGapMax() {
+  if (!state.showRing) return limits.ornamentGapMax ?? 39.5;
+  const auto = geometry.ORNAMENT_LOGO_GAP_DEFAULT ?? 2;
+  const half = Math.max(geometry.ORNAMENT_THICKNESS, geometry.DOT_DIAMETER) / 2;
+  return Math.max(auto, Math.floor((state.ringGap - half) * 2) / 2);
+}
+
 /* --------------------------------------------------------------------------
    构建静态节点
    -------------------------------------------------------------------------- */
 function renderLayerList() {
   el.layerList.innerHTML = LAYER_META.map((layer) => `
-    <button type="button" class="layer-row" data-layer="${layer.key}" aria-haspopup="dialog" aria-expanded="false" aria-controls="colorPicker">
-      <span class="layer-swatch" aria-hidden="true"></span>
-      <span class="layer-info">
-        <span class="layer-name">${layer.name}<em>${layer.en}</em></span>
-        <span class="layer-desc">${layer.desc}</span>
-      </span>
-      <span class="layer-hex" aria-hidden="true"></span>
-      <svg class="layer-arrow" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-chevron"></use></svg>
-    </button>
+    <div class="layer-item" data-layer-item="${layer.key}">
+      <button type="button" class="layer-row" data-layer="${layer.key}" aria-haspopup="dialog" aria-expanded="false" aria-controls="colorPicker">
+        <span class="layer-swatch" aria-hidden="true"></span>
+        <span class="layer-info">
+          <span class="layer-name">${layer.name}<em>${layer.en}</em></span>
+          <span class="layer-desc">${layer.desc}</span>
+        </span>
+        <span class="layer-hex" aria-hidden="true"></span>
+        <svg class="layer-arrow" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-chevron"></use></svg>
+      </button>
+      <button type="button" class="layer-history-btn" data-layer-history="${layer.key}" aria-haspopup="menu" aria-expanded="false" aria-controls="colorHistoryMenu" aria-label="从图片取色历史中选择${layer.name}颜色" title="从图片取色历史中选择">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-history"></use></svg>
+        <span class="sr-only">从图片取色历史中选择</span>
+      </button>
+    </div>
   `).join('');
 
   el.layerList.querySelectorAll('.layer-row').forEach((row) => {
@@ -898,9 +955,20 @@ function applyState(options = {}) {
     ? ((state.ringWidth - limits.ringWidthMin) / (ringMaxWidth - limits.ringWidthMin)) * 100
     : 100);
   const ringRadii = currentRingGeometry();
+  const ornamentMaxGap = ornamentGapMax();
+  if (typeof state.ornamentGap === 'number' && Number.isFinite(state.ornamentGap)) {
+    state.ornamentGap = Math.round(
+      clamp(state.ornamentGap, limits.ornamentGapMin, ornamentMaxGap) * 2,
+    ) / 2;
+  }
+  const activeOrnamentGap = currentOrnamentGap();
+  const ornamentsVisible = state.showLine || state.showDot;
+  const ornamentsHidden = !ornamentsVisible;
   el.ringGeometryNote.textContent = state.showRing
     ? `外沿 R${formatRadius(ringRadii.outer)} · 内沿 R${formatRadius(ringRadii.inner)} · 环宽 ${state.ringWidth} px`
-    : `粗环已隐藏 · 内圈装饰外延至 R${formatRadius(ringRadii.outer)}`;
+    : ornamentsHidden
+      ? '粗环已隐藏 · 内圈装饰均已隐藏'
+      : `粗环已隐藏 · 装饰外圈距 Logo ${formatRadius(activeOrnamentGap)} px`;
   el.ringCard.title = state.showRing ? '关闭后内圈装饰会自动向外延展' : '开启粗环后内圈装饰回到原位';
 
   el.lineToggle.setAttribute('aria-checked', String(state.showLine));
@@ -911,6 +979,26 @@ function applyState(options = {}) {
   el.swapOrnamentsBtn.title = bothOrnaments
     ? '对调细衬线与圆点虚线的内外位置'
     : '两项装饰均显示时可对调内外位置';
+
+  if (el.ornamentGapRange) {
+    el.ornamentGapRange.min = String(limits.ornamentGapMin);
+    el.ornamentGapRange.max = String(ornamentMaxGap);
+    el.ornamentGapRange.step = '0.5';
+    el.ornamentGapRange.value = String(activeOrnamentGap);
+    el.ornamentGapRange.disabled = !ornamentsVisible;
+    el.ornamentGapRange.setAttribute('aria-valuetext', `外圈距 Logo ${formatRadius(activeOrnamentGap)} px`);
+    setRangeFill(el.ornamentGapRange, ornamentMaxGap > limits.ornamentGapMin
+      ? ((activeOrnamentGap - limits.ornamentGapMin) / (ornamentMaxGap - limits.ornamentGapMin)) * 100
+      : 100);
+  }
+  if (el.ornamentGapValue) el.ornamentGapValue.textContent = `${formatRadius(activeOrnamentGap)} px`;
+  if (el.ornamentGapMaxLabel) el.ornamentGapMaxLabel.textContent = `${formatRadius(ornamentMaxGap)} px`;
+  if (el.ornamentGapRow) {
+    el.ornamentGapRow.classList.toggle('is-disabled', !ornamentsVisible);
+    el.ornamentGapRow.title = ornamentsVisible
+      ? '同时调节细衬线与圆点虚线（最外侧装饰中心线）到 Logo 边缘的距离'
+      : '开启细衬线或圆点虚线后可调节距 Logo 边缘的距离';
+  }
   el.ornamentOrder.textContent = getOrnamentOrderText();
 
   el.dotDensityRange.min = String(limits.dotCountMin);
@@ -983,6 +1071,23 @@ const PATTERN_HINTS = {
   radial: '径向光晕',
   conic: '锥形旋光',
   stripes: '重复斜纹',
+  ripple: '同心涟漪',
+  river: '蜿蜒河道',
+  tornado: '螺旋风带',
+  clouds: '柔和云海',
+};
+const FOCUS_PAD_LABELS = {
+  radial: '光晕中心',
+  conic: '旋光中心',
+  ripple: '涟漪中心',
+  tornado: '风眼中心',
+  river: '河道起点',
+  clouds: '云海亮部',
+};
+const CENTER_PATTERN_LABELS = {
+  radial: '中心扩散',
+  ripple: '同心涟漪',
+  clouds: '自然晕染',
 };
 
 function pickerColorValue() {
@@ -1079,7 +1184,7 @@ function syncPickerStructure() {
     ((grad.angle - limits.gradientAngleMin) / (limits.gradientAngleMax - limits.gradientAngleMin)) * 100,
   );
 
-  el.pickerGradientSummary.textContent = `${patternMeta ? patternMeta.name : grad.pattern} · ${usesAngle ? `${grad.angle}° ${arrow}` : '中心扩散'}`;
+  el.pickerGradientSummary.textContent = `${patternMeta ? patternMeta.name : grad.pattern} · ${usesAngle ? `${grad.angle}° ${arrow}` : (CENTER_PATTERN_LABELS[grad.pattern] || '中心扩散')}`;
   el.pickerPatternHint.textContent = PATTERN_HINTS[grad.pattern] || '';
 
   const fxPct = Math.round(grad.focusX * 100);
@@ -1090,11 +1195,7 @@ function syncPickerStructure() {
   el.focusPointValue.textContent = `X ${fxPct}% · Y ${fyPct}%`;
   el.focusPad.setAttribute('aria-valuenow', String(fxPct));
   el.focusPad.setAttribute('aria-valuetext', `高亮位置：水平 ${fxPct}%，垂直 ${fyPct}%`);
-  el.focusPadMode.textContent = grad.pattern === 'radial'
-    ? '光晕中心'
-    : grad.pattern === 'conic'
-      ? '旋光中心'
-      : '高亮光带位置';
+  el.focusPadMode.textContent = FOCUS_PAD_LABELS[grad.pattern] || '高亮光带位置';
   el.pickerGradientNote.textContent = patternMeta ? patternMeta.desc : '';
 }
 
@@ -1146,6 +1247,7 @@ function syncPickerFromLayer() {
 
 function openPicker(layerKey, anchorRow) {
   if (!LAYER_BY_KEY[layerKey]) return;
+  if (historyMenu && historyMenu.isOpen()) historyMenu.close({ restoreFocus: false });
 
   pickerOpen = true;
   pickerLayer = layerKey;
@@ -1165,6 +1267,7 @@ function openPicker(layerKey, anchorRow) {
 
 function closePicker({ restoreFocus = false } = {}) {
   if (!pickerOpen) return;
+  if (historyMenu && historyMenu.isOpen()) historyMenu.close({ restoreFocus: false });
   const lastLayer = pickerLayer;
   pickerOpen = false;
   pickerLayer = null;
@@ -1260,8 +1363,31 @@ function updateFocusFromPointer(event) {
 /* --------------------------------------------------------------------------
    调色盘交互
    -------------------------------------------------------------------------- */
+function applyHistoryColorToLayer(key, hex) {
+  const normalized = normalizeHex(hex);
+  if (!normalized || !LAYER_BY_KEY[key]) return;
+  if (key === 'background' && state.transparent) state.transparent = false;
+  state[key] = normalized;
+  applyState({
+    pickerSync: pickerOpen && pickerLayer === key ? 'preserve' : 'derive',
+    skipPickerReposition: true,
+  });
+  showToast(`已从取色历史选用 ${normalized} 到${LAYER_BY_KEY[key].name}`);
+}
+
 function bindPickerEvents() {
   el.layerList.addEventListener('click', (event) => {
+    const historyBtn = event.target.closest('.layer-history-btn');
+    if (historyBtn) {
+      const key = historyBtn.dataset.layerHistory;
+      if (!key || !LAYER_BY_KEY[key] || !historyMenu) return;
+      if (pickerOpen) closePicker();
+      historyMenu.openFor(historyBtn, {
+        align: 'end',
+        onSelect: (hex) => applyHistoryColorToLayer(key, hex),
+      });
+      return;
+    }
     const row = event.target.closest('.layer-row');
     if (!row) return;
     const key = row.dataset.layer;
@@ -1509,6 +1635,23 @@ function bindPickerEvents() {
     showToast(copied ? `已复制 ${value}` : '复制失败，请手动选择色值', copied ? 'success' : 'error');
   });
 
+  if (el.pickerHistoryBtn && historyMenu) {
+    el.pickerHistoryBtn.addEventListener('click', () => {
+      if (!pickerLayer) return;
+      historyMenu.openFor(el.pickerHistoryBtn, {
+        align: 'end',
+        onSelect: (hex) => {
+          if (!pickerLayer) return;
+          const normalized = normalizeHex(hex);
+          if (!normalized) return;
+          pickerHsv = rgbStringToHsv(normalized);
+          setPickerColorValue(normalized);
+          applyState({ pickerSync: 'preserve', skipPickerReposition: true });
+        },
+      });
+    });
+  }
+
   if ('EyeDropper' in window) {
     el.eyedropperBtn.hidden = false;
     el.eyedropperBtn.addEventListener('click', async () => {
@@ -1532,6 +1675,7 @@ function bindPickerEvents() {
     const target = event.target;
     if (!(target instanceof Element)) return;
     if (el.picker.contains(target) || target.closest('.layer-row')) return;
+    if (el.colorHistoryMenu && el.colorHistoryMenu.contains(target)) return;
     closePicker();
   }, true);
 
@@ -1783,6 +1927,19 @@ function bindEvents() {
     applyState();
   });
 
+  if (el.ornamentGapRange) {
+    el.ornamentGapRange.addEventListener('input', () => {
+      const maxGap = ornamentGapMax();
+      const value = Math.round(clamp(
+        Number(el.ornamentGapRange.value),
+        limits.ornamentGapMin,
+        maxGap,
+      ) * 2) / 2;
+      state.ornamentGap = value;
+      applyState({ pickerSync: 'preserve', skipPickerReposition: true });
+    });
+  }
+
   el.dotDensityRange.addEventListener('input', () => {
     state.dotCount = Math.round(clamp(
       Number(el.dotDensityRange.value),
@@ -1836,6 +1993,7 @@ function bindEvents() {
 
   document.addEventListener('keydown', (event) => {
     if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+      if (el.colorModal && !el.colorModal.hidden) return;
       event.preventDefault();
       exportPng();
     }
@@ -1855,7 +2013,14 @@ function init() {
   renderQuickSwatches();
   renderPatternOptions();
   initScrollbars();
+  historyMenu = initColorHistoryMenu({ copyText, showToast });
   bindEvents();
+  initImageEyedropper({
+    copyText,
+    showToast,
+    historyMenu,
+    onOpen: () => closePicker(),
+  });
 
   applyState({ persist: false });
   resetView();

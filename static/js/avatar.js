@@ -5,6 +5,9 @@ const TAU = Math.PI * 2;
 
 let scratchCanvas = null;
 let blurLayerCanvas = null;
+let proceduralCanvas = null;
+const PROCEDURAL_PATTERNS = new Set(['ripple', 'river', 'tornado', 'clouds']);
+const PROCEDURAL_MAX_EDGE = 384;
 
 function hexToRgbLocal(value) {
   const hex = String(value || '#000000').replace('#', '');
@@ -63,7 +66,8 @@ function getRingGeometry(config, geometry) {
   return { show: config.showRing !== false, gap, width, inner, outer: inner + width };
 }
 
-/** 与 avatar_core.ornament_slots 保持一致：粗环隐藏时内圈装饰整体向外延展到粗环外沿。 */
+/** 与 avatar_core.ornament_slots 保持一致：粗环隐藏时内圈装饰整体向外延展到粗环外沿。
+ *  显式 ornamentGap 存在时，最外侧装饰中心线 = R_GOLD_IN + ornamentGap，内外仍隔一个节距。 */
 function getOrnamentSlots(config, geometry) {
   const visible = [];
   if (config.showLine !== false) visible.push('line');
@@ -71,12 +75,17 @@ function getOrnamentSlots(config, geometry) {
   if (config.swapOrnaments === true) visible.reverse();
 
   const ring = getRingGeometry(config, geometry);
+  const pitch = geometry.ORNAMENT_PITCH ?? (geometry.ORNAMENT_THICKNESS + geometry.ORNAMENT_GAP);
   let outerMid = geometry.ORNAMENT_OUTER_MID;
   let innerMid = geometry.ORNAMENT_INNER_MID;
-  if (!ring.show) {
+  const explicitGap = config.ornamentGap;
+  if (typeof explicitGap === 'number' && Number.isFinite(explicitGap)) {
+    outerMid = geometry.R_GOLD_IN + explicitGap;
+    innerMid = outerMid - pitch;
+  } else if (!ring.show) {
     const half = Math.max(geometry.ORNAMENT_THICKNESS, geometry.DOT_DIAMETER) / 2;
     outerMid = Math.max(geometry.ORNAMENT_OUTER_MID, ring.outer - half);
-    innerMid = outerMid - (geometry.ORNAMENT_PITCH ?? (geometry.ORNAMENT_THICKNESS + geometry.ORNAMENT_GAP));
+    innerMid = outerMid - pitch;
   }
 
   const slots = { line: null, dot: null };
@@ -84,6 +93,99 @@ function getOrnamentSlots(config, geometry) {
     slots[key] = index === 0 ? outerMid : innerMid;
   });
   return slots;
+}
+
+/** 与 avatar_core._gradient_scalar 的新增花纹（水波纹 / 河流 / 龙卷风 / 云雾）同数学定义。 */
+function proceduralGradientT(pattern, angle, fx, fy, u, v, geometry) {
+  const dx = u - fx;
+  const dy = v - fy;
+  if (pattern === 'ripple') {
+    const dist = Math.hypot(dx, dy);
+    const period = geometry.RIPPLE_PERIOD ?? 0.16;
+    return 0.5 - 0.5 * Math.cos(TAU * dist / period);
+  }
+  if (pattern === 'river') {
+    const vx = Math.sin(angle);
+    const vy = -Math.cos(angle);
+    const s = dx * vx + dy * vy;
+    const q = dx * -vy + dy * vx;
+    const meander = 0.11 * Math.sin(TAU * s / 0.72)
+      + 0.04 * Math.sin(TAU * s / 0.31 + 1.3);
+    const width = Math.min(1, Math.abs(q - meander) / (geometry.RIVER_WIDTH ?? 0.24));
+    return width * width * (3 - 2 * width);
+  }
+  if (pattern === 'tornado') {
+    const dist = Math.hypot(dx, dy);
+    const theta = Math.atan2(dy, dx) + angle;
+    const arms = geometry.TORNADO_ARMS ?? 3;
+    const pitch = geometry.TORNADO_PITCH ?? 0.18;
+    const phase = arms * theta / TAU + dist / pitch;
+    return 0.5 - 0.5 * Math.cos(TAU * phase);
+  }
+  if (pattern === 'clouds') {
+    const w1 = Math.sin(TAU * (1.4 * dx + 0.8 * dy) + 1.0);
+    const w2 = Math.sin(TAU * (-0.9 * dx + 1.7 * dy) + 2.3);
+    const w3 = Math.cos(TAU * (2.3 * dx + 0.4 * dy) - 0.7);
+    const n = (w1 + w2 + 0.6 * w3) / 2.6;
+    return Math.max(0, Math.min(1, 0.5 + 0.65 * n));
+  }
+  return 0;
+}
+
+function getProceduralCanvas() {
+  if (typeof document === 'undefined') return null;
+  if (!proceduralCanvas) proceduralCanvas = document.createElement('canvas');
+  return proceduralCanvas;
+}
+
+/** 新花纹无法由 CanvasGradient 表达，按目标画布大小生成位图再作为 CanvasPattern 填充；
+ *  图像坐标与后端归一化坐标 [0, 1] × [0, 1] 完全对齐，边缘处按同一公式自然延伸。 */
+function createProceduralPattern(ctx, pattern, grad, geometry, a, b, left, top, modelSize, angle, fx, fy) {
+  if (typeof ctx.createPattern !== 'function' || typeof DOMMatrix === 'undefined') return null;
+  const targetW = ctx.canvas.width;
+  const targetH = ctx.canvas.height;
+  if (!targetW || !targetH) return null;
+  const canvas = getProceduralCanvas();
+  if (!canvas) return null;
+
+  const resScale = Math.min(1, PROCEDURAL_MAX_EDGE / Math.max(targetW, targetH));
+  const bw = Math.max(1, Math.round(targetW * resScale));
+  const bh = Math.max(1, Math.round(targetH * resScale));
+  canvas.width = bw;
+  canvas.height = bh;
+  const pctx = canvas.getContext('2d');
+  if (!pctx) return null;
+  const image = pctx.createImageData(bw, bh);
+  const data = image.data;
+  const invRes = 1 / resScale;
+  const us = new Float64Array(bw);
+  for (let x = 0; x < bw; x += 1) {
+    us[x] = ((x + 0.5) * invRes - left) / modelSize;
+  }
+  for (let y = 0; y < bh; y += 1) {
+    const v = ((y + 0.5) * invRes - top) / modelSize;
+    let ptr = y * bw * 4;
+    for (let x = 0; x < bw; x += 1) {
+      const t = proceduralGradientT(pattern, angle, fx, fy, us[x], v, geometry);
+      data[ptr] = a[0] + (b[0] - a[0]) * t;
+      data[ptr + 1] = a[1] + (b[1] - a[1]) * t;
+      data[ptr + 2] = a[2] + (b[2] - a[2]) * t;
+      data[ptr + 3] = 255;
+      ptr += 4;
+    }
+  }
+  pctx.putImageData(image, 0, 0);
+
+  const patternObj = ctx.createPattern(canvas, 'no-repeat');
+  if (!patternObj) return null;
+  if (typeof patternObj.setTransform === 'function') {
+    patternObj.setTransform(new DOMMatrix([
+      targetW / bw, 0, 0,
+      targetH / bh, 0, 0,
+    ]));
+    return patternObj;
+  }
+  return null;
 }
 
 /**
@@ -111,6 +213,19 @@ function getLayerPaint(ctx, key, config, geometry, ox, oy, scale) {
   const fxPx = left + fx * modelSize;
   const fyPx = top + fy * modelSize;
   const corners = [[0, 0], [1, 0], [0, 1], [1, 1]];
+
+  if (PROCEDURAL_PATTERNS.has(pattern)) {
+    const patternObj = createProceduralPattern(
+      ctx, pattern, grad, geometry, a, b, left, top, modelSize, angle, fx, fy,
+    );
+    if (patternObj) return patternObj;
+    // 极旧浏览器不支持 CanvasPattern.setTransform 时退回径向渐变，至少保留双色效果。
+    const extent = Math.max(...corners.map(([cx, cy]) => Math.hypot(cx - fx, cy - fy)));
+    const fallback = ctx.createRadialGradient(fxPx, fyPx, 0, fxPx, fyPx, Math.max(1e-6, extent) * modelSize);
+    fallback.addColorStop(0, rgbCss(a));
+    fallback.addColorStop(1, rgbCss(b));
+    return fallback;
+  }
 
   if (pattern === 'radial') {
     let extent = 0;
@@ -194,9 +309,9 @@ function getLayerPaint(ctx, key, config, geometry, ox, oy, scale) {
 
 function drawOrnaments(ctx, cx, cy, scale, config, geometry) {
   const slots = getOrnamentSlots(config, geometry);
-  const linePaint = getLayerPaint(ctx, 'line', config, geometry, cx, cy, scale);
 
   if (slots.line !== null) {
+    const linePaint = getLayerPaint(ctx, 'line', config, geometry, cx, cy, scale);
     strokeRing(ctx, cx, cy, slots.line * scale, geometry.ORNAMENT_THICKNESS * scale, linePaint);
   }
 

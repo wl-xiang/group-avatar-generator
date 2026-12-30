@@ -57,6 +57,10 @@ def test_index_renders_workspace(client):
     assert 'id="dotDensityRow"' in html
     assert 'id="dotDensityRange"' in html
     assert 'id="dotDensityValue"' in html
+    assert 'id="ornamentGapRow"' in html
+    assert 'id="ornamentGapRange"' in html
+    assert 'id="ornamentGapValue"' in html
+    assert 'id="ornamentGapMaxLabel"' in html
     assert "六个图层彼此独立" in html
     assert "圆点虚线可单独调色" in html
     assert 'id="blurStartRange"' in html
@@ -70,9 +74,30 @@ def test_index_renders_workspace(client):
     assert 'id="pickerSlots"' in html
     assert 'id="pickerSlotPrimary"' in html
     assert 'id="pickerSlotSecondary"' in html
+    assert 'id="pickerHistoryBtn"' in html
+    assert 'id="colorHistoryMenu"' in html
+    assert 'id="colorHistoryMenuList"' in html
+    assert 'id="colorHistoryMenuEmpty"' in html
+    assert 'id="colorHistoryMenuCount"' in html
+    assert "从图片取色历史中选择" in html
     assert 'id="transparentToggle"' in html
     assert 'role="switch" aria-checked="true" aria-label="透明画布"' in html
     assert 'id="formatLabel">PNG · RGBA<' in html
+    assert 'id="colorExtractBtn"' in html
+    assert 'id="colorModal"' in html
+    assert 'id="colorFileInput"' in html
+    assert 'id="colorStageEmpty"' in html
+    assert 'id="colorStageImage"' in html
+    assert 'id="colorPickBtn"' in html
+    assert 'id="colorHistorySelectBtn"' in html
+    assert 'id="colorStageZoom"' in html
+    assert 'id="colorZoomOut"' in html
+    assert 'id="colorZoomIn"' in html
+    assert 'id="colorZoomFit"' in html
+    assert 'id="colorZoomValue"' in html
+    assert 'id="colorCopyBtn"' in html
+    assert 'id="colorHistoryList"' in html
+    assert 'id="colorHistoryClear"' in html
     assert "app-config" in html
     assert "static/js/app.js" in html
 
@@ -175,6 +200,33 @@ def test_render_accepts_ring_options_and_hidden_expansion(client):
     moved = np.asarray(Image.open(io.BytesIO(moved_resp.data)).convert("RGBA"))
     assert np.array_equal(moved, np.asarray(core.render_avatar(moved_payload)))
     assert not np.array_equal(visible, moved)
+
+
+def test_render_accepts_ornament_gap_and_new_patterns(client):
+    payload = {"size": 256, "showLine": True, "showDot": True, "ornamentGap": 10}
+    response = client.post("/api/render", json=payload)
+    assert response.status_code == 200
+    arr = np.asarray(Image.open(io.BytesIO(response.data)).convert("RGBA"))
+    assert np.array_equal(arr, np.asarray(core.render_avatar(payload)))
+    auto = np.asarray(core.render_avatar({"size": 256, "showLine": True, "showDot": True}))
+    assert not np.array_equal(arr, auto)
+
+    gradient_payload = {
+        "size": 256,
+        "gradients": {
+            "center": {
+                "enabled": True,
+                "color2": "#FF44AA",
+                "pattern": "ripple",
+                "focusX": 0.4,
+                "focusY": 0.45,
+            },
+        },
+    }
+    gradient_response = client.post("/api/render", json=gradient_payload)
+    assert gradient_response.status_code == 200
+    gradient_arr = np.asarray(Image.open(io.BytesIO(gradient_response.data)).convert("RGBA"))
+    assert np.array_equal(gradient_arr, np.asarray(core.render_avatar(gradient_payload)))
 
 
 def test_render_accepts_gradient_options(client):
@@ -292,6 +344,10 @@ def test_render_small_sizes(client, size):
         {"ringGap": -1},
         {"ringGap": 39},
         {"ringWidth": 30, "ringGap": 20},
+        {"ornamentGap": -0.5},
+        {"ornamentGap": 40},
+        {"ornamentGap": "10"},
+        {"ornamentGap": True},
         {"gradients": "rainbow"},
         {"gradients": {"glow": {"enabled": True}}},
         {"gradients": {"base": {"pattern": "diamond"}}},
@@ -392,6 +448,9 @@ def test_offline_no_external_cdn_or_online_assets(client):
         "static/js/app.js",
         "static/js/avatar.js",
         "static/js/color.js",
+        "static/js/color-history-menu.js",
+        "static/js/eyedropper.js",
+        "static/js/image-color-history.js",
         "static/favicon.svg",
     ):
         text = (ROOT / relative).read_text(encoding="utf-8")
@@ -402,7 +461,14 @@ def test_offline_no_external_cdn_or_online_assets(client):
     css = (ROOT / "static/css/style.css").read_text(encoding="utf-8")
     for raw_url in re.findall(r"url\(([^)]+)\)", css):
         assert not re.match(r"^(?:https?:)?//", raw_url.strip(" \"'"))
-    for js_name in ("app.js", "avatar.js", "color.js"):
+    for js_name in (
+        "app.js",
+        "avatar.js",
+        "color.js",
+        "color-history-menu.js",
+        "eyedropper.js",
+        "image-color-history.js",
+    ):
         js = (ROOT / "static/js" / js_name).read_text(encoding="utf-8")
         for target in re.findall(r"fetch\(\s*['\"]([^'\"]+)", js):
             assert target.startswith("/"), f"{js_name} fetch 了外部地址：{target}"

@@ -72,7 +72,7 @@ d = s + p
 说明：
 
 - `.picker-slot` / `.focus-pad` 的水平方向贴近调色盘浮层（R22、内间距 16、描边 1），因此按中间区间收敛为 `0.5R = 11px`；`.picker-slot` 内 22px 色块在 `R=11、d=1+5=6` 下保持 6px。
-- `.pattern-option`（线性 / 径向 / 锥形 / 斜纹四宫格按钮）位于无底色、无圆角的 `.pattern-grid` 内，四边等距 5px，与带圆角的 `.picker__mode` 无嵌套父子关系，作为独立按钮保留 `B = 9px`。
+- `.pattern-option`（线性 / 径向 / 锥形 / 斜纹 / 水波纹 / 河流 / 龙卷风 / 云雾 8 宫格按钮，4×2 排布）位于无底色、无圆角的 `.pattern-grid` 内，四边等距 5px，与带圆角的 `.picker__mode` 无嵌套父子关系，作为独立按钮保留 `B = 9px`；按钮内部 `.pattern-option__glyph`（顶部 5px、底部 4px、左右 4px，加 1px 描边）按中间区间收敛为 `0.5R = 4.5px`，新增 4 种花纹缩略图沿用同一几何。
 - `.focus-pad__pointer`（高亮落点）为圆形图形，保留 `50%`；`.picker__gradient`、`.pattern-grid`、`.focus-pad-row`、`.picker-slots` 均为无圆角布局容器，不参与嵌套计算。
 - `.picker-popover` 在内容超出视口时允许滚动，但通过 `scrollbar-width: none` 与 `::-webkit-scrollbar { display: none }` 隐藏原生滚动条，避免滚动条切穿 22px 圆角边；滚动能力（滚轮 / 触摸 / 键盘）保持不变。
 
@@ -102,3 +102,48 @@ d = s + p
 - 自绘滚动条：`templates/index.html` 的 `.panel__scrollbar` 与 `static/js/app.js` 的 `computeScrollbar() / initScrollbars()`。
 - 预览缩放：`templates/index.html` 的 `.zoom-controls` 与 `static/js/app.js` 的 `applyView() / setZoom() / stepZoom() / resetView()`。
 - 粗环结构控件与内圈装饰开关：`templates/index.html` 的 `#ringCard` / `#ornamentCard`，`static/css/style.css` 的 `.ring-controls` / `.ring-control` / `.switch.switch--sm` / `.ornament-option__copy` 规则。
+
+## 图片取色弹窗（本次）
+
+| 嵌套对（父 → 子） | 父 R | 描边 | 内间距 | d | 区间判定 | 修改后 r | 短边上限 |
+| --- | ---: | ---: | ---: | ---: | --- | ---: | ---: |
+| `.color-modal__dialog` → `.color-modal__head .icon-btn`（关闭） | 24px | 1px | 20px | 21px | `0.5R < d ≤ 1.25R`（12–30） | **12px**（`0.5R`） | 15px |
+| `.color-modal__dialog` → `.color-stage`（图片舞台） | 24px | 1px | 20px | 21px | `0.5R < d ≤ 1.25R` | **12px** | — |
+| `.color-modal__dialog` → `.color-result`（当前取色条） | 24px | 1px | 20px | 21px | `0.5R < d ≤ 1.25R` | **12px** | — |
+| `.color-modal__dialog` → `.color-history`（历史侧栏） | 24px | 1px | 20px | 21px | `0.5R < d ≤ 1.25R` | **12px** | — |
+| `.color-stage` → `.color-stage__empty`（上传空态框） | 12px | 1px | 水平 10px | 11px | `0.5R < d ≤ 1.25R`（6–15） | **6px**（非等距：上方留白更大，沿用 0.5R） | — |
+| `.color-stage` → `.color-stage__image`（图片预览） | 12px | 1px | 10px | 11px | `0.5R < d ≤ 1.25R` | **6px** | — |
+| `.color-history` → `.history-item`（历史条目） | 12px | 1px | 12px | 13px | `0.5R < d ≤ 1.25R` | **6px**（取 0.5R，条目短边 40px） | 20px |
+| `.color-history` → `.color-history__empty`（历史空态框） | 12px | 1px | 12px | 13px | `0.5R < d ≤ 1.25R` | **6px** | — |
+
+说明：
+
+- `.color-result__swatch`、`.history-item__swatch`、`.history-item__copy`、`.color-stage__empty-icon`、`.color-history__empty-icon` 与放大镜 `.color-loupe` 均为圆形 / 胶囊图形，按规则保留 `50%` / `999px`。
+- `.color-modal__main`、`.color-toolbar`、`.color-modal__body` 为无底色、无圆角的布局容器，不参与嵌套计算；`.color-result__copy-btn` 为独立胶囊按钮（`999px`）。
+- 断点 `≤ 860px`：弹窗 R 降为 20px、描边 1px、内间距 15px → `d = 16` 落入 `0.5R < d ≤ 1.25R`（10–25），因此关闭按钮、舞台、结果条、历史侧栏统一取 **10px**；舞台与历史自身的描边 + 内间距均为 11px，在父 R10 下落入中间区间（5–12.5），空态框、图片预览、历史条目与历史空态框统一取 **5px**。
+- 弹窗 `≤ 420px` 时结果复制按钮收起为 38px 圆形图标按钮（`aria-label` 保留可访问名称），保持胶囊形状约束。
+
+## 第二轮新增控件（缩放工具、取色历史菜单、图层历史按钮、新花纹）
+
+| 嵌套对（父 → 子） | 父 R | 描边 | 内间距 | d | 区间判定 | 修改后 r | 短边上限 |
+| --- | ---: | ---: | ---: | ---: | --- | ---: | ---: |
+| `.history-menu` → `.history-menu__item`（历史色条目） | 14px | 1px | 四边 8px（列表右侧另有 2px 滚动条留白） | 9px（右 11px） | 两侧均落入 `0.5R < d ≤ 1.25R`（7–17.5） | **7px**（`0.5R`） | —（条目高约 40px） |
+| `.history-menu` → `.history-menu__empty`（历史空态框） | 14px | 1px | 四边 8px | 9px | `0.5R < d ≤ 1.25R` | **7px**（`0.5R`） | — |
+| `.history-menu__item` → `.history-menu__select` / `.history-menu__copy` | 7px | 1px | 四边 2px | 3px | `d ≤ 0.5R`（3.5px） | **4px**（`7-3`） | 复制按钮 `28/2=14px`；选择区高约 34px |
+| `.color-zoom`（叠加在舞台右下角的缩放胶囊）→ `.color-zoom__btn` | 胶囊有效 R=18px（高 36px） | 1px | 四边 4px | 5px | `d ≤ 0.5R`（9px） | **13px**（`18-5`，26px 按钮取 `999px` 即 13px，与同心公式重合） | 13px |
+| `.layer-item` → `.layer-row` / `.layer-history-btn`（新增图层历史按钮） | 无圆角容器（flex 布局，间距 6px） | — | — | — | 独立同级控件，不与 `.layer-row` 嵌套 | 均沿用 `--radius-control`（桌面 14px / 移动端 12px） | 历史按钮宽 34px（≤420px 为 32px），短边上限 17/16px，不触发 |
+| `.panel` → `.layer-history-btn`（作为面板内独立控件校验） | 28px（移动端 24px） | 1px | 水平 20px（移动端 16px，≤420px 为 13px） | 21px（17px / 14px） | 均落入 `0.5R < d ≤ 1.25R` | **14px / 12px / 12px** | 17px / 16px / 16px |
+| `.pattern-option` → `.pattern-option__glyph`（8 种花纹缩略图） | 9px | 1px | 水平 4px；垂直上 5px / 下 4px | 5–6px | `0.5R < d ≤ 1.25R`（4.5–11.25） | **4.5px**（`0.5R`） | 13/2=6.5px |
+
+说明：
+
+- `.history-menu` 为 `position: fixed` 的独立浮层（`R=14px`、`1px` 描边、`8px` 内边距），列表 `.history-menu__list` 与菜单头 `.history-menu__head` 均无圆角底色，不参与嵌套；列表 `padding-right: 2px` 让左右 `d` 分别为 9px 与 11px，但都落在同一中间区间，统一取 `7px`。条目内边距由 3px 调整为 2px，使内部按钮精确按 `R-d = 7-3 = 4px` 收敛；色块 `.history-menu__swatch` 保持 `50%` 圆形。
+- `.layer-history-btn` 与 `.layer-row` 是 `.layer-item` 下的同级控件（中间 6px 间距），不构成父子嵌套；其描边与圆角沿用 `--radius-control`，与左侧图层行、内联设置卡片保持同一 `14px / 12px` 档位。
+- `.color-zoom` 位于 `.color-stage` 右下角 `right/bottom: 10px`，属于叠加的独立胶囊控件（`border-radius: 999px` 属胶囊例外）；其内部三个按钮与数值输出保持胶囊/无底色，26px 按钮在 36px 外胶囊内按 `18-1-4=13px` 正圆收敛。`.color-zoom__value` 与 `.color-zoom__divider` 无底色、无圆角。
+- `.ornament-density` 新增「装饰距 Logo 边缘」一行复用既有 `.ornament-density` 结构（无底色、无圆角的布局容器，位于 `.ornament-card` 内）；滑块与 `.value-badge` 沿用既有圆形滑块与 7px 徽章。
+- `.color-toolbar__actions` 仅改为允许换行（`flex-wrap: wrap`），内含按钮均为独立胶囊/图标按钮；`#colorHistorySelectBtn` 为独立胶囊按钮（`999px`），不新增嵌套圆角容器。调色盘 `#pickerHistoryBtn` 为 `.picker__values` 下的独立图标胶囊按钮，不改变 `.picker__values` 与相邻按钮的既有几何。
+
+## 第二轮实现位置补充
+
+- `templates/index.html`：`#ornamentGapRow`（装饰距 Logo 滑条）、`#colorStageZoom`（`−` / 百分比 / `+` / `适应`）、`#pickerHistoryBtn`、`#colorHistorySelectBtn`、`#colorHistoryMenu`。
+- `static/js/eyedropper.js`：`stageView` 缩放/平移、`applyStageView() / setStageZoom() / stepStageZoom() / resetStageView()`、`endStagePan()`；`static/js/image-color-history.js` 共享历史存储；`static/js/color-history-menu.js` 下拉菜单控制器；`static/js/app.js` 图层历史按钮、调色盘历史按钮、装饰距 Logo 滑条与渐变新花纹；`static/css/style.css` 对应 `.history-menu*` / `.layer-history-btn` / `.color-zoom*` / `.pattern-option__glyph--*` 规则。

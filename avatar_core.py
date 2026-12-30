@@ -9,11 +9,13 @@
   ringWidth 不得细于细衬线 4px，且 ringGap + ringWidth ≤ 42）
 * 细衬线与圆点虚线（独立配色、可独立开关；粗环显示时默认占据外圈 R 464
   与内圈 R 452 中心线，仅一项时自动外撑到外圈；粗环隐藏时整体向外延展：
-  最外侧装饰外缘对齐到粗环外沿且不低于 R464，内圈再向内退一个节距）
+  最外侧装饰外缘对齐到粗环外沿且不低于 R464，内圈再向内退一个节距；
+  可通过 ``ornamentGap`` 显式指定最外侧装饰中心线到 Logo 边缘的距离，
+  细衬线与圆点虚线按固定节距同步移动）
 * 中心圆底（r < 462，留给 Logo）
 
-每个图层除单色外还支持独立的双色渐变（线性 / 径向 / 锥形 / 斜纹），
-可配置渐变方向角与高亮位置；默认全部关闭。
+每个图层除单色外还支持独立的双色渐变（线性 / 径向 / 锥形 / 斜纹 /
+水波纹 / 河流 / 龙卷风 / 云雾），可配置渐变方向角与高亮位置；默认全部关闭。
 细衬线与圆点虚线支持对调内外位置；当六个图层取默认值（单色）、且柔焦为 0 时，
 圆内像素与原脚本逐像素一致。为了兼容旧配置，省略 ``dot`` 时圆点沿用 ``line``
 的颜色；省略 ``gradients.dot`` 而提供 ``gradients.line`` 时圆点沿用细衬线渐变。
@@ -46,7 +48,7 @@ COLOR_KEYS = ("background", "base", "ring", "line", "dot", "center")
 BOOLEAN_KEYS = ("transparent", "showRing", "showLine", "showDot", "swapOrnaments")
 INT_KEYS = ("dotCount",)
 NUMBER_KEYS = ("blur", "blurStart", "ringWidth", "ringGap")
-CONFIG_KEYS = frozenset((*COLOR_KEYS, *BOOLEAN_KEYS, *INT_KEYS, *NUMBER_KEYS, "gradients", "size"))
+CONFIG_KEYS = frozenset((*COLOR_KEYS, *BOOLEAN_KEYS, *INT_KEYS, *NUMBER_KEYS, "ornamentGap", "gradients", "size"))
 
 GRADIENT_KEYS = ("enabled", "color2", "pattern", "angle", "focusX", "focusY")
 GRADIENT_PATTERNS = (
@@ -54,13 +56,27 @@ GRADIENT_PATTERNS = (
     {"id": "radial", "name": "径向", "desc": "径向光晕：以高亮位置为中心，主色向外扩散到辅色。", "usesAngle": False},
     {"id": "conic", "name": "锥形", "desc": "锥形旋光：围绕高亮位置，沿方向角在亮部主色与暗部辅色间对称旋转。", "usesAngle": True},
     {"id": "stripes", "name": "斜纹", "desc": "重复斜纹：主色亮带经过高亮位置，沿方向角重复柔和的双色条纹。", "usesAngle": True},
+    {"id": "ripple", "name": "水波纹", "desc": "水波纹：以高亮位置为中心，主色与辅色像水面涟漪一样一圈圈向外扩散。", "usesAngle": False},
+    {"id": "river", "name": "河流", "desc": "河流：主色汇成一条蜿蜒河道沿方向角流淌，向两侧渐隐为辅色。", "usesAngle": True},
+    {"id": "tornado", "name": "龙卷风", "desc": "龙卷风：围绕高亮位置旋转的螺旋风带，主色风臂与辅色交替盘旋。", "usesAngle": True},
+    {"id": "clouds", "name": "云雾", "desc": "云雾：多组柔和波纹叠加成的云海色块，主色与辅色自然晕染。", "usesAngle": False},
 )
 GRADIENT_PATTERN_IDS = tuple(item["id"] for item in GRADIENT_PATTERNS)
+PROCEDURAL_GRADIENT_PATTERNS = ("ripple", "river", "tornado", "clouds")
 GRADIENT_ANGLE_MIN = 0.0
 GRADIENT_ANGLE_MAX = 360.0
 GRADIENT_FOCUS_MIN = 0.0
 GRADIENT_FOCUS_MAX = 1.0
 STRIPE_PERIOD = 0.24   # 斜纹周期：1024 基准画布的归一化边长比例
+RIPPLE_PERIOD = 0.16   # 水波纹：相邻主色环之间的归一化径向周期
+RIVER_WIDTH = 0.24     # 河流：河道半宽（归一化坐标）
+RIVER_WAVE1 = 0.72     # 河流：主弯曲波长
+RIVER_AMP1 = 0.11      # 河流：主弯曲振幅
+RIVER_WAVE2 = 0.31     # 河流：次弯曲波长
+RIVER_AMP2 = 0.04      # 河流：次弯曲振幅
+RIVER_PHASE2 = 1.3     # 河流：次弯曲相位
+TORNADO_ARMS = 3.0     # 龙卷风：螺旋风臂数量
+TORNADO_PITCH = 0.18   # 龙卷风：相邻风臂的归一化径向周期
 
 SIZE_MIN = 128
 SIZE_MAX = 4096
@@ -85,6 +101,9 @@ DOT_COUNT = 72
 DOT_COUNT_MIN = 24
 DOT_COUNT_MAX = 180
 DOT_DIAMETER = 5.0
+ORNAMENT_LOGO_GAP_DEFAULT = ORNAMENT_OUTER_MID - R_GOLD_IN  # 2：默认外圈中心线到 Logo 边缘的距离
+ORNAMENT_GAP_MIN = 0.0
+ORNAMENT_GAP_MAX = (R_EDGE - R_GOLD_IN) - max(ORNAMENT_THICKNESS, DOT_DIAMETER) / 2.0  # 39.5：圆点虚线外沿贴到 R_EDGE
 
 # 粗环几何（1024 基准画布，随输出尺寸等比缩放）。
 # 默认：内沿 478、外沿 500，与原始脚本完全一致；环内沿到中心圆底边缘（R=462）的距离为 16px。
@@ -118,10 +137,17 @@ GEOMETRY = {
     "ORNAMENT_PITCH": ORNAMENT_PITCH,
     "ORNAMENT_OUTER_MID": ORNAMENT_OUTER_MID,
     "ORNAMENT_INNER_MID": ORNAMENT_INNER_MID,
+    "ORNAMENT_LOGO_GAP_DEFAULT": ORNAMENT_LOGO_GAP_DEFAULT,
+    "ORNAMENT_GAP_MIN": ORNAMENT_GAP_MIN,
+    "ORNAMENT_GAP_MAX": ORNAMENT_GAP_MAX,
     "DOT_COUNT": DOT_COUNT,
     "DOT_DIAMETER": DOT_DIAMETER,
     "BLUR_START_FEATHER": BLUR_START_FEATHER,
     "STRIPE_PERIOD": STRIPE_PERIOD,
+    "RIPPLE_PERIOD": RIPPLE_PERIOD,
+    "RIVER_WIDTH": RIVER_WIDTH,
+    "TORNADO_ARMS": TORNADO_ARMS,
+    "TORNADO_PITCH": TORNADO_PITCH,
 }
 
 # ---------------------------------------------------------------------------
@@ -185,6 +211,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "dotCount": DOT_COUNT,
     "ringWidth": RING_WIDTH_DEFAULT,
     "ringGap": RING_GAP_DEFAULT,
+    "ornamentGap": None,
     "blur": 0,
     "blurStart": 0.0,
     "size": SIZE,
@@ -238,6 +265,7 @@ def preset_to_config(preset_id: str) -> dict[str, Any]:
                 "dotCount": DOT_COUNT,
                 "ringWidth": RING_WIDTH_DEFAULT,
                 "ringGap": RING_GAP_DEFAULT,
+                "ornamentGap": None,
                 "blur": 0,
                 "blurStart": 0.0,
                 "size": SIZE,
@@ -375,6 +403,19 @@ def normalize_config(raw: Mapping[str, Any] | None = None) -> dict[str, Any]:
             f"（当前 {cfg['ringWidth']:g} + {cfg['ringGap']:g} = {cfg['ringWidth'] + cfg['ringGap']:g}）"
         )
 
+    if "ornamentGap" in raw:
+        gap = raw["ornamentGap"]
+        if gap is None:
+            cfg["ornamentGap"] = None
+        else:
+            if isinstance(gap, bool) or not isinstance(gap, (int, float)):
+                raise ConfigError("ornamentGap 必须是数字或 null")
+            if not math.isfinite(float(gap)):
+                raise ConfigError("ornamentGap 必须是有限数字")
+            if not ORNAMENT_GAP_MIN <= float(gap) <= ORNAMENT_GAP_MAX:
+                raise ConfigError(f"ornamentGap 需在 {ORNAMENT_GAP_MIN:g}–{ORNAMENT_GAP_MAX:g} 之间")
+            cfg["ornamentGap"] = float(gap)
+
     return cfg
 
 
@@ -422,7 +463,7 @@ def _gradient_scalar(
 
     坐标系为整个 1024 基准画布的归一化坐标 [0, 1] × [0, 1]；
     ``angle`` 沿用 CSS 线性渐变约定：0° 向上、90° 向右、180° 向下。
-    四种花纹与前端 Canvas 预览保持同一数学定义。
+    八种花纹与前端 Canvas 预览保持同一数学定义。
     """
     angle = math.radians(float(grad["angle"]))
     vx = dtype(math.sin(angle))
@@ -454,6 +495,36 @@ def _gradient_scalar(
         frac = phase - np.floor(phase)
         t = np.where(frac <= 0.5, frac * 2.0, (1.0 - frac) * 2.0)
         return t.astype(dtype, copy=False)
+
+    if pattern == "ripple":
+        dist = np.sqrt(dx * dx + dy * dy)
+        wave = np.cos(dtype(2.0 * math.pi) * dist / dtype(RIPPLE_PERIOD))
+        return np.clip(dtype(0.5) - dtype(0.5) * wave, zero, one).astype(dtype, copy=False)
+
+    if pattern == "river":
+        q = dx * dtype(-vy) + dy * dtype(vx)
+        meander = (
+            dtype(RIVER_AMP1) * np.sin(dtype(2.0 * math.pi) * s / dtype(RIVER_WAVE1))
+            + dtype(RIVER_AMP2) * np.sin(
+                dtype(2.0 * math.pi) * s / dtype(RIVER_WAVE2) + dtype(RIVER_PHASE2)
+            )
+        )
+        width = np.clip(np.abs(q - meander) / dtype(RIVER_WIDTH), zero, one)
+        return (width * width * (dtype(3.0) - dtype(2.0) * width)).astype(dtype, copy=False)
+
+    if pattern == "tornado":
+        dist = np.sqrt(dx * dx + dy * dy)
+        theta = np.arctan2(dy, dx) + dtype(angle)
+        phase = dtype(TORNADO_ARMS) * theta / dtype(2.0 * math.pi) + dist / dtype(TORNADO_PITCH)
+        wave = np.cos(dtype(2.0 * math.pi) * phase)
+        return np.clip(dtype(0.5) - dtype(0.5) * wave, zero, one).astype(dtype, copy=False)
+
+    if pattern == "clouds":
+        w1 = np.sin(dtype(2.0 * math.pi) * (dtype(1.4) * dx + dtype(0.8) * dy) + dtype(1.0))
+        w2 = np.sin(dtype(2.0 * math.pi) * (dtype(-0.9) * dx + dtype(1.7) * dy) + dtype(2.3))
+        w3 = np.cos(dtype(2.0 * math.pi) * (dtype(2.3) * dx + dtype(0.4) * dy) - dtype(0.7))
+        n = (w1 + w2 + dtype(0.6) * w3) / dtype(2.6)
+        return np.clip(dtype(0.5) + dtype(0.65) * n, zero, one).astype(dtype, copy=False)
 
     # linear：以高亮位置为中心、沿方向角对称的线性光带。
     extent = max(
@@ -506,6 +577,9 @@ def ornament_slots(cfg: Mapping[str, Any]) -> dict[str, float | None]:
     粗环隐藏时：内圈装饰整体向外延展，最外侧装饰的外缘对齐到粗环的
     外沿 ``ring_out``（且不低于原外圈中心线 R=464），内圈再向内退一个节距。
     只显示一项时它始终占最外槽位；两项都显示时按 ``swapOrnaments`` 决定内外。
+    若配置了显式 ``ornamentGap``（最外侧装饰中心线到 Logo 边缘 R462 的距离），
+    则无论粗环显隐都按该距离定位外圈，内圈同步向内退一个节距；省略或为
+    ``null`` 时沿用上述自动规则（默认与旧渲染逐像素一致）。
     """
     visible: list[str] = []
     if cfg.get("showLine", True):
@@ -515,7 +589,11 @@ def ornament_slots(cfg: Mapping[str, Any]) -> dict[str, float | None]:
     if cfg.get("swapOrnaments", False):
         visible.reverse()
 
-    if cfg.get("showRing", True):
+    explicit_gap = cfg.get("ornamentGap")
+    if explicit_gap is not None:
+        outer_mid = R_GOLD_IN + float(explicit_gap)
+        inner_mid = outer_mid - ORNAMENT_PITCH
+    elif cfg.get("showRing", True):
         outer_mid, inner_mid = ORNAMENT_OUTER_MID, ORNAMENT_INNER_MID
     else:
         _, ring_out = ring_radii(cfg)
@@ -778,6 +856,9 @@ def client_config() -> dict[str, Any]:
             "ringGapMax": RING_GAP_MAX,
             "ringGapDefault": RING_GAP_DEFAULT,
             "ringBand": RADIAL_BAND,
+            "ornamentGapMin": ORNAMENT_GAP_MIN,
+            "ornamentGapMax": ORNAMENT_GAP_MAX,
+            "ornamentGapDefault": ORNAMENT_LOGO_GAP_DEFAULT,
             "gradientAngleMin": GRADIENT_ANGLE_MIN,
             "gradientAngleMax": GRADIENT_ANGLE_MAX,
             "gradientFocusMin": GRADIENT_FOCUS_MIN,

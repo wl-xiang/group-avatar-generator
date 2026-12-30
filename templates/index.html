@@ -53,6 +53,22 @@
     <symbol id="icon-swap" viewBox="0 0 24 24">
       <path d="M7 4 3.5 7.5 7 11M3.5 7.5H16a4 4 0 0 1 4 4v1M17 20l3.5-3.5L17 13M20.5 16.5H8a4 4 0 0 1-4-4v-1"/>
     </symbol>
+    <symbol id="icon-image" viewBox="0 0 24 24">
+      <rect x="3" y="4.5" width="18" height="15" rx="3"/>
+      <circle cx="8.6" cy="10" r="1.6"/>
+      <path d="m4 17 5-4.5 3.5 3 2.6-2.1L20 17.5"/>
+    </symbol>
+    <symbol id="icon-upload" viewBox="0 0 24 24">
+      <path d="M12 15.5V5m0 0L8.2 8.8M12 5l3.8 3.8M4.8 19.2h14.4"/>
+    </symbol>
+    <symbol id="icon-trash" viewBox="0 0 24 24">
+      <path d="M4.5 7h15M9.5 7V4.8h5V7M6.8 7l.8 12.2h8.8L17.2 7M10 11v4.8M14 11v4.8"/>
+    </symbol>
+    <symbol id="icon-history" viewBox="0 0 24 24">
+      <path d="M3.6 12a8.4 8.4 0 1 0 2.5-5.9L3.6 8.5"/>
+      <path d="M3.6 3.9v4.6h4.6"/>
+      <path d="M12 7.6V12l3.1 1.8"/>
+    </symbol>
   </svg>
 
   <!-- 动态环境光：颜色跟随当前图层配色 -->
@@ -83,6 +99,10 @@
       <span class="save-state" id="saveState" role="status" aria-live="polite">
         <i></i><span id="saveStateText">已自动保存</span>
       </span>
+      <button class="btn btn--ghost" id="colorExtractBtn" type="button" title="上传图片，从图片中吸取颜色编码" aria-haspopup="dialog" aria-controls="colorModal">
+        <svg class="btn__icon" aria-hidden="true"><use href="#icon-pipette"></use></svg>
+        <span>图片取色</span>
+      </button>
       <button class="btn btn--ghost" id="resetBtn" type="button" title="恢复默认预设与效果">
         <svg class="btn__icon" aria-hidden="true"><use href="#icon-reset"></use></svg>
         <span>重置</span>
@@ -185,6 +205,14 @@
                   <span class="switch__thumb"></span>
                 </button>
               </div>
+            </div>
+            <div class="ornament-density" id="ornamentGapRow">
+              <div class="ornament-density__top">
+                <label for="ornamentGapRange">装饰距 Logo 边缘</label>
+                <output class="value-badge value-badge--compact" id="ornamentGapValue" for="ornamentGapRange">2 px</output>
+              </div>
+              <input class="range" id="ornamentGapRange" type="range" min="0" max="13.5" step="0.5" value="2" aria-label="细衬线与圆点虚线距 Logo 边缘的距离">
+              <div class="range-scale"><span>0 px</span><span>细衬线 / 圆点虚线同步</span><span id="ornamentGapMaxLabel">13.5 px</span></div>
             </div>
             <div class="ornament-density" id="dotDensityRow">
               <div class="ornament-density__top">
@@ -469,6 +497,9 @@
         <button class="icon-btn icon-btn--soft" id="eyedropperBtn" type="button" aria-label="从屏幕取色" title="从屏幕取色" hidden>
           <svg aria-hidden="true"><use href="#icon-pipette"></use></svg>
         </button>
+        <button class="icon-btn icon-btn--soft" id="pickerHistoryBtn" type="button" aria-label="从图片取色历史中选择" title="从图片取色历史中选择" aria-haspopup="menu" aria-expanded="false" aria-controls="colorHistoryMenu">
+          <svg aria-hidden="true"><use href="#icon-history"></use></svg>
+        </button>
       </div>
 
       <div class="picker__swatches">
@@ -489,6 +520,129 @@
       <p>圆外区域不保留任何底色，导出为带透明通道的 RGBA PNG。切回纯色后即可继续调整背景色。</p>
       <button class="btn btn--soft btn--sm" id="pickerToSolid" type="button">切换为纯色背景</button>
     </div>
+  </div>
+
+  <!-- 图片取色弹窗：上传图片 → 取色器点击取色 → 复制 / 历史记录 -->
+  <div class="color-modal" id="colorModal" hidden>
+    <div class="color-modal__backdrop" id="colorModalBackdrop" aria-hidden="true"></div>
+    <section class="color-modal__dialog" id="colorModalDialog" role="dialog" aria-modal="true" aria-labelledby="colorModalTitle" tabindex="-1">
+      <header class="color-modal__head">
+        <div class="color-modal__heading">
+          <p class="eyebrow">IMAGE EYEDROPPER</p>
+          <h2 id="colorModalTitle">图片取色</h2>
+          <p class="color-modal__sub">上传任意图片，预览区支持滚轮缩放、按钮缩放与拖动平移；打开取色器后点击图片任意位置，即可读取该像素的颜色编码。</p>
+        </div>
+        <button class="icon-btn" id="colorModalClose" type="button" aria-label="关闭图片取色">
+          <svg aria-hidden="true"><use href="#icon-close"></use></svg>
+        </button>
+      </header>
+
+      <div class="color-modal__body">
+        <div class="color-modal__main">
+          <div class="color-stage" id="colorStage" data-empty="true" role="region" aria-label="图片预览区">
+            <input id="colorFileInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif,image/svg+xml" hidden>
+            <div class="color-stage__empty" id="colorStageEmpty" role="button" tabindex="0" aria-label="点击或拖拽上传图片">
+              <span class="color-stage__empty-icon" aria-hidden="true">
+                <svg><use href="#icon-image"></use></svg>
+              </span>
+              <strong>点击或拖拽上传图片</strong>
+              <span class="color-stage__empty-hint">支持 PNG / JPG / WebP / GIF / SVG，也可直接粘贴剪贴板图片，单张不超过 25 MB</span>
+              <span class="btn btn--soft btn--sm color-stage__choose" aria-hidden="true">
+                <svg aria-hidden="true"><use href="#icon-upload"></use></svg>
+                <span>选择图片</span>
+              </span>
+            </div>
+            <img class="color-stage__image" id="colorStageImage" alt="待取色的图片" draggable="false" hidden>
+            <div class="color-stage__drop" aria-hidden="true"><span>松开鼠标，载入图片</span></div>
+            <div class="color-loupe" id="colorLoupe" aria-hidden="true">
+              <span class="color-loupe__swatch" id="colorLoupeSwatch"></span>
+              <span class="color-loupe__meta">
+                <strong id="colorLoupeHex">#000000</strong>
+                <small id="colorLoupeCoord">X 0% · Y 0%</small>
+              </span>
+            </div>
+            <div class="color-zoom" id="colorStageZoom" role="group" aria-label="图片预览缩放" hidden>
+              <button class="color-zoom__btn" id="colorZoomOut" type="button" aria-label="缩小图片预览" title="缩小" disabled>
+                <svg aria-hidden="true"><use href="#icon-minus"></use></svg>
+              </button>
+              <output class="color-zoom__value" id="colorZoomValue" for="colorZoomOut colorZoomIn" aria-label="当前图片缩放比例">100%</output>
+              <button class="color-zoom__btn" id="colorZoomIn" type="button" aria-label="放大图片预览" title="放大" disabled>
+                <svg aria-hidden="true"><use href="#icon-plus"></use></svg>
+              </button>
+              <span class="color-zoom__divider" aria-hidden="true"></span>
+              <button class="color-zoom__btn color-zoom__btn--fit" id="colorZoomFit" type="button" aria-label="适应窗口，恢复 100%" title="适应窗口，恢复 100%" disabled>
+                <svg aria-hidden="true"><use href="#icon-fit"></use></svg>
+                <span>适应</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="color-toolbar">
+            <div class="color-toolbar__actions">
+              <button class="btn btn--soft color-toolbar__pick" id="colorPickBtn" type="button" aria-pressed="false" disabled title="点击后在图片上点击任意位置取色">
+                <svg class="btn__icon" aria-hidden="true"><use href="#icon-pipette"></use></svg>
+                <span id="colorPickBtnLabel">取色器</span>
+              </button>
+              <button class="btn btn--ghost btn--sm color-toolbar__history" id="colorHistorySelectBtn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="colorHistoryMenu" title="从图片取色历史中选择">
+                <svg class="btn__icon" aria-hidden="true"><use href="#icon-history"></use></svg>
+                <span>从图片取色历史中选择</span>
+              </button>
+              <button class="btn btn--ghost btn--sm" id="colorReplaceBtn" type="button" disabled>
+                <svg class="btn__icon" aria-hidden="true"><use href="#icon-upload"></use></svg>
+                <span>更换图片</span>
+              </button>
+            </div>
+            <p class="color-toolbar__hint" id="colorPickHint" role="status" aria-live="polite">先上传一张图片，再点击「取色器」。</p>
+          </div>
+
+          <div class="color-result" id="colorResult" data-empty="true" aria-live="polite">
+            <span class="color-result__swatch" id="colorResultSwatch" aria-hidden="true"></span>
+            <div class="color-result__copy">
+              <span class="color-result__label">当前取色</span>
+              <strong class="color-result__hex" id="colorResultHex">—</strong>
+              <span class="color-result__rgb" id="colorResultRgb">取色后显示 HEX 与 RGB</span>
+            </div>
+            <button class="btn btn--primary btn--sm color-result__copy-btn" id="colorCopyBtn" type="button" aria-label="复制当前色值" disabled>
+              <svg class="btn__icon" aria-hidden="true"><use href="#icon-copy"></use></svg>
+              <span>复制色值</span>
+            </button>
+          </div>
+        </div>
+
+        <aside class="color-history" aria-label="历史取色">
+          <div class="color-history__head">
+            <div class="color-history__title">
+              <svg aria-hidden="true"><use href="#icon-history"></use></svg>
+              <strong>历史取色</strong>
+              <span class="value-badge value-badge--compact" id="colorHistoryCount">0 色</span>
+            </div>
+            <button class="text-btn color-history__clear" id="colorHistoryClear" type="button" disabled title="清空全部取色历史">
+              <svg aria-hidden="true"><use href="#icon-trash"></use></svg>
+              <span>清空</span>
+            </button>
+          </div>
+          <div class="color-history__empty" id="colorHistoryEmpty">
+            <span class="color-history__empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#icon-pipette"></use></svg></span>
+            <strong>还没有历史取色</strong>
+            <p>每次取到的颜色都会记录在这里，方便随时对比、回选与一键复制。</p>
+          </div>
+          <ul class="color-history__list" id="colorHistoryList" role="list" hidden></ul>
+        </aside>
+      </div>
+    </section>
+  </div>
+
+  <!-- 从图片取色历史中选择：所有取色入口共用的 Dropdown Menu -->
+  <div class="history-menu" id="colorHistoryMenu" role="menu" aria-label="从图片取色历史中选择" tabindex="-1" hidden>
+    <div class="history-menu__head">
+      <span class="history-menu__title">
+        <svg aria-hidden="true"><use href="#icon-history"></use></svg>
+        <span>图片取色历史</span>
+      </span>
+      <span class="history-menu__count" id="colorHistoryMenuCount">0 色</span>
+    </div>
+    <div class="history-menu__empty" id="colorHistoryMenuEmpty">还没有图片取色历史，先在「图片取色」里取几个颜色。</div>
+    <div class="history-menu__list" id="colorHistoryMenuList" role="none" hidden></div>
   </div>
 
   <div class="toast-region" id="toastRegion" aria-live="polite" aria-atomic="false"></div>
