@@ -21,6 +21,10 @@
 细衬线与圆点虚线支持对调内外位置；当六个图层取默认值（单色）、且柔焦为 0 时，
 圆内像素与原脚本逐像素一致。为了兼容旧配置，省略 ``dot`` 时圆点沿用 ``line``
 的颜色；省略 ``gradients.dot`` 而提供 ``gradients.line`` 时圆点沿用细衬线渐变。
+
+可选地，可通过 ``nestWhite`` 开启「嵌套纯白背景」：先在 ``size`` 尺寸下渲染
+群头像，再把整张头像居中合成到一张 ``nestSize × nestSize`` 的纯白正方形画布上
+（``nestSize`` 省略或为 ``null`` 时默认取 ``size`` 的两倍，且不得小于 ``size``）。
 """
 from __future__ import annotations
 
@@ -47,10 +51,10 @@ BLACK = (0, 0, 0)
 WHITE = (255, 255, 255)
 
 COLOR_KEYS = ("background", "base", "ring", "line", "dot", "center")
-BOOLEAN_KEYS = ("transparent", "showRing", "showLine", "showDot", "swapOrnaments")
+BOOLEAN_KEYS = ("transparent", "showRing", "showLine", "showDot", "swapOrnaments", "nestWhite")
 INT_KEYS = ("dotCount",)
 NUMBER_KEYS = ("blur", "blurStart", "ringWidth", "ringGap", "centerGlass")
-CONFIG_KEYS = frozenset((*COLOR_KEYS, *BOOLEAN_KEYS, *INT_KEYS, *NUMBER_KEYS, "ornamentGap", "gradients", "size"))
+CONFIG_KEYS = frozenset((*COLOR_KEYS, *BOOLEAN_KEYS, *INT_KEYS, *NUMBER_KEYS, "ornamentGap", "gradients", "size", "nestSize"))
 
 GRADIENT_KEYS = ("enabled", "color2", "pattern", "angle", "focusX", "focusY")
 GRADIENT_PATTERNS = (
@@ -80,8 +84,8 @@ RIVER_PHASE2 = 1.3     # 河流：次弯曲相位
 TORNADO_ARMS = 3.0     # 龙卷风：螺旋风臂数量
 TORNADO_PITCH = 0.18   # 龙卷风：相邻风臂的归一化径向周期
 
-SIZE_MIN = 128
-SIZE_MAX = 4096
+SIZE_MIN = 16
+SIZE_MAX = 1024
 BLUR_MIN = 0.0
 BLUR_MAX = 32.0
 BLUR_START_MIN = 0.0
@@ -89,7 +93,10 @@ BLUR_START_MAX = 180.0
 BLUR_START_FEATHER = 10.0   # 柔焦起始点外侧的光学过渡带（1024 基准 px）
 CENTER_GLASS_MIN = 0.0
 CENTER_GLASS_MAX = 32.0     # 中心圆底毛玻璃柔化半径上限（1024 基准 px）
-SIZE_OPTIONS = (128, 256, 512, 1024, 2048, 4096)
+SIZE_OPTIONS = (48, 128, 256, 512, 1024)
+# 嵌套纯白背景：白底正方形边长必须不小于头像尺寸，默认取头像尺寸的 2 倍。
+NEST_SIZE_FACTOR = 2
+NEST_SIZE_MAX = 4096
 GLASS_BLUR_DEFAULT = 18
 GLASS_BLUR_MAX = 32
 AVATAR_BLUR_UI_MAX = 28
@@ -222,6 +229,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "blurStart": 0.0,
     "centerGlass": 0.0,
     "size": SIZE,
+    "nestWhite": False,
+    "nestSize": None,
 }
 
 LAYERS = [
@@ -277,6 +286,8 @@ def preset_to_config(preset_id: str) -> dict[str, Any]:
                 "blurStart": 0.0,
                 "centerGlass": 0.0,
                 "size": SIZE,
+                "nestWhite": False,
+                "nestSize": None,
             }
     raise ConfigError(f"未知预设：{preset_id}")
 
@@ -382,6 +393,19 @@ def normalize_config(raw: Mapping[str, Any] | None = None) -> dict[str, Any]:
         if not SIZE_MIN <= size <= SIZE_MAX:
             raise ConfigError(f"size 需在 {SIZE_MIN}–{SIZE_MAX} 之间")
         cfg["size"] = size
+
+    # 嵌套纯白背景尺寸：省略或 null 表示自动跟随输出尺寸的 2 倍。
+    nest_raw = raw.get("nestSize")
+    if nest_raw is None:
+        cfg["nestSize"] = cfg["size"] * NEST_SIZE_FACTOR
+    else:
+        if isinstance(nest_raw, bool) or not isinstance(nest_raw, int):
+            raise ConfigError("nestSize 必须是整数")
+        if nest_raw < cfg["size"]:
+            raise ConfigError(f"nestSize 不能小于输出尺寸 size（当前 size={cfg['size']}）")
+        if nest_raw > NEST_SIZE_MAX:
+            raise ConfigError(f"nestSize 需在 {cfg['size']}–{NEST_SIZE_MAX} 之间")
+        cfg["nestSize"] = nest_raw
 
     if "dotCount" in raw:
         count = raw["dotCount"]
@@ -684,7 +708,7 @@ def _layers_image(size: int, cfg: Mapping[str, Any]) -> tuple[np.ndarray, np.nda
     scale = size / SIZE
     center = size / 2.0
     # 2048 以内使用 float64，与原始脚本的逐像素结果严格一致；
-    # 4096 时改用 float32，把峰值内存控制在可接受范围内。
+    # 更大的尺寸（仅内部复用）改用 float32，把峰值内存控制在可接受范围内。
     dtype = np.float64 if size <= 2048 else np.float32
 
     axis = _axis(size, center, scale, dtype)
@@ -851,7 +875,17 @@ def render_avatar(
             rgba[..., :3] = np.rint(np.clip(out, 0.0, 255.0)).astype(np.uint8)
         rgba[..., 3] = 255
 
-    return Image.fromarray(rgba)
+    rendered = Image.fromarray(rgba)
+    if not cfg["nestWhite"]:
+        return rendered
+
+    # 嵌套纯白背景：纯白正方形打底，整张群头像（含其自身背景/透明圆角）居中放置。
+    nest_size = cfg["nestSize"]
+    canvas = Image.new("RGBA", (nest_size, nest_size), WHITE + (255,))
+    offset_x = (nest_size - out_size) // 2
+    offset_y = (nest_size - out_size) // 2
+    canvas.alpha_composite(rendered, dest=(offset_x, offset_y))
+    return canvas
 
 
 def render_png_bytes(config: Mapping[str, Any] | None = None) -> bytes:
@@ -877,6 +911,9 @@ def client_config() -> dict[str, Any]:
             "sizeOptions": list(SIZE_OPTIONS),
             "sizeMin": SIZE_MIN,
             "sizeMax": SIZE_MAX,
+            "nestSizeMin": SIZE_MIN,
+            "nestSizeMax": NEST_SIZE_MAX,
+            "nestSizeFactor": NEST_SIZE_FACTOR,
             "blurMin": BLUR_MIN,
             "blurMax": BLUR_MAX,
             "blurStartMin": BLUR_START_MIN,

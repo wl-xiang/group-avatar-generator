@@ -83,6 +83,18 @@ const el = {
   sizeOptions: $('sizeOptions'),
   sizeNote: $('sizeNote'),
   formatLabel: $('formatLabel'),
+  customSizeRow: $('sizeCustomRow'),
+  customSizeInput: $('customSizeInput'),
+  customSizeHint: $('customSizeHint'),
+  nestCard: $('nestCard'),
+  nestWhiteToggle: $('nestWhiteToggle'),
+  nestSizeRow: $('nestSizeRow'),
+  nestSizeInput: $('nestSizeInput'),
+  nestSizeAutoBtn: $('nestSizeAutoBtn'),
+  nestSizeNote: $('nestSizeNote'),
+  exportConfigBtn: $('exportConfigBtn'),
+  importConfigBtn: $('importConfigBtn'),
+  importConfigInput: $('importConfigInput'),
   resetBtn: $('resetBtn'),
   exportBtns: Array.from(document.querySelectorAll('.js-export')),
   exportLabels: Array.from(document.querySelectorAll('.js-export-label')),
@@ -288,8 +300,24 @@ function createDefaultState() {
     centerGlass: typeof defaults.centerGlass === 'number' ? defaults.centerGlass : 0,
     uiBlur: limits.glassBlurDefault,
     size: defaults.size,
+    // 嵌套纯白背景：默认关闭；nestSize 为 null 表示自动跟随头像尺寸的 2 倍。
+    nestWhite: Boolean(defaults.nestWhite),
+    nestSize: typeof defaults.nestSize === 'number' ? defaults.nestSize : null,
     preset: firstPreset ? firstPreset.id : 'custom',
   };
+}
+
+function isValidAvatarSize(value) {
+  return Number.isInteger(value) && value >= limits.sizeMin && value <= limits.sizeMax;
+}
+
+/** 当前生效的纯白背景边长：自定义值优先，否则跟随头像尺寸的 nestSizeFactor 倍。 */
+function resolvedNestSize() {
+  const factor = limits.nestSizeFactor ?? 2;
+  const fallback = state.size * factor;
+  if (state.nestSize === null) return fallback;
+  const max = limits.nestSizeMax ?? 4096;
+  return Math.round(clamp(state.nestSize, state.size, max));
 }
 
 function detectPreset(candidate) {
@@ -364,7 +392,17 @@ function sanitizeState(raw) {
   if (typeof raw.uiBlur === 'number' && Number.isFinite(raw.uiBlur)) {
     clean.uiBlur = Math.round(clamp(raw.uiBlur, 0, limits.glassBlurMax));
   }
-  if (EXPORT_SIZES.includes(raw.size)) clean.size = raw.size;
+  if (typeof raw.size === 'number' && Number.isFinite(raw.size)) {
+    const size = Math.round(raw.size);
+    if (isValidAvatarSize(size)) clean.size = size;
+  }
+  if (typeof raw.nestWhite === 'boolean') clean.nestWhite = raw.nestWhite;
+  if (raw.nestSize === null || raw.nestSize === undefined) {
+    clean.nestSize = null;
+  } else if (typeof raw.nestSize === 'number' && Number.isFinite(raw.nestSize)) {
+    const maxNest = limits.nestSizeMax ?? 4096;
+    clean.nestSize = Math.round(clamp(raw.nestSize, clean.size, maxNest));
+  }
 
   clean.preset = detectPreset(clean);
   return clean;
@@ -423,6 +461,8 @@ function avatarConfig() {
     blur: state.blur,
     blurStart: state.blurStart,
     centerGlass: state.centerGlass,
+    nestWhite: state.nestWhite,
+    nestSize: resolvedNestSize(),
   };
 }
 
@@ -576,7 +616,8 @@ function schedulePreview() {
 function drawPreviewNow() {
   const config = avatarConfig();
   drawAvatar(el.avatarCanvas, config, geometry);
-  drawAvatar(el.brandMark, { ...config, blur: 0 }, geometry);
+  // 品牌标记只显示圆头像本体，不叠加嵌套纯白背景。
+  drawAvatar(el.brandMark, { ...config, blur: 0, nestWhite: false }, geometry);
 }
 
 /* --------------------------------------------------------------------------
@@ -914,8 +955,15 @@ function applyState(options = {}) {
     pickerSync = 'derive',
     syncHexInput = true,
     skipPickerReposition = false,
+    syncSizeInput = true,
+    syncNestInput = true,
   } = options;
 
+  if (!isValidAvatarSize(state.size)) state.size = defaults.size;
+  if (state.nestSize !== null) {
+    const maxNest = limits.nestSizeMax ?? 4096;
+    state.nestSize = Math.round(clamp(state.nestSize, state.size, maxNest));
+  }
   state.preset = detectPreset(state);
 
   const root = document.documentElement;
@@ -1047,7 +1095,12 @@ function applyState(options = {}) {
 
   const activePreset = presets.find((preset) => preset.id === state.preset);
   el.presetLabel.textContent = activePreset ? activePreset.name : '自定义配色';
-  el.stageSpecLabel.textContent = `导出 ${state.size} px`;
+
+  const nestSize = resolvedNestSize();
+  const nestAuto = state.nestSize === null;
+  el.stageSpecLabel.textContent = state.nestWhite
+    ? `白底 ${nestSize} px · 头像 ${state.size} px`
+    : `导出 ${state.size} px`;
 
   // 导出尺寸与格式
   sizeNodes.forEach((button, size) => {
@@ -1055,8 +1108,38 @@ function applyState(options = {}) {
     button.classList.toggle('is-active', active);
     button.setAttribute('aria-pressed', String(active));
   });
-  el.sizeNote.textContent = `${state.size} × ${state.size}`;
-  el.formatLabel.textContent = state.transparent ? 'PNG · RGBA' : 'PNG · RGB';
+  if (syncSizeInput) {
+    el.customSizeInput.value = String(state.size);
+    el.customSizeInput.removeAttribute('aria-invalid');
+    el.customSizeRow.classList.remove('is-invalid');
+    el.customSizeHint.textContent = `${limits.sizeMin}–${limits.sizeMax} 整数`;
+  }
+  el.sizeNote.textContent = state.nestWhite
+    ? `头像 ${state.size} × ${state.size}`
+    : `${state.size} × ${state.size}`;
+
+  // 嵌套纯白背景
+  el.nestWhiteToggle.setAttribute('aria-checked', String(state.nestWhite));
+  el.nestCard.classList.toggle('is-off', !state.nestWhite);
+  el.nestSizeRow.classList.toggle('is-disabled', !state.nestWhite);
+  el.nestSizeInput.disabled = !state.nestWhite;
+  el.nestSizeInput.min = String(state.size);
+  el.nestSizeInput.max = String(limits.nestSizeMax ?? 4096);
+  el.nestSizeInput.placeholder = String(state.size * (limits.nestSizeFactor ?? 2));
+  if (syncNestInput) {
+    el.nestSizeInput.value = String(nestSize);
+    el.nestSizeInput.removeAttribute('aria-invalid');
+    el.nestSizeRow.classList.remove('is-invalid');
+  }
+  el.nestSizeAutoBtn.disabled = !state.nestWhite || nestAuto;
+  el.nestSizeAutoBtn.setAttribute('aria-pressed', String(nestAuto));
+  el.nestSizeAutoBtn.title = nestAuto
+    ? '当前为自动：跟随头像尺寸的两倍'
+    : '恢复为头像尺寸的两倍（自动跟随）';
+  el.nestSizeNote.textContent = state.nestWhite
+    ? `${nestAuto ? '自动 2× 头像尺寸' : '自定义尺寸'} · 白底 ${nestSize} × ${nestSize}，头像居中 ${state.size} × ${state.size}。`
+    : `开启后默认取头像尺寸的 2 倍（${state.size * (limits.nestSizeFactor ?? 2)} × ${state.size * (limits.nestSizeFactor ?? 2)}），白底 1:1，头像居中。`;
+  el.formatLabel.textContent = state.nestWhite || !state.transparent ? 'PNG · RGB' : 'PNG · RGBA';
 
   renderTokens();
   schedulePreview();
@@ -1760,7 +1843,8 @@ async function exportPng() {
     const exportPreset = presets.find((item) => item.id === state.preset);
     const presetName = exportPreset ? exportPreset.name : '自定义配色';
     const payload = { ...avatarConfig(), size: state.size };
-    const filename = `环刻_群头像打底_${presetName}_${payload.size}.png`;
+    const outputSize = payload.nestWhite ? payload.nestSize : payload.size;
+    const filename = `环刻_群头像打底_${presetName}_${outputSize}${payload.nestWhite ? '_纯白底' : ''}.png`;
     const response = await fetch('/api/render', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'image/png' },
@@ -1808,6 +1892,215 @@ async function exportPng() {
     el.exportLabels.forEach((label, index) => {
       label.textContent = labels[index] || '导出 PNG';
     });
+  }
+}
+
+/* --------------------------------------------------------------------------
+   配置导入 / 导出：把全部头像参数写成 JSON，下次导入即可复刻一模一样的头像
+   -------------------------------------------------------------------------- */
+const CONFIG_FORMAT = 'huan-ke-avatar-config';
+const CONFIG_VERSION = 1;
+const CONFIG_KEYS = new Set([
+  ...LAYER_KEYS,
+  'transparent', 'showRing', 'showLine', 'showDot', 'swapOrnaments', 'nestWhite',
+  'dotCount', 'blur', 'blurStart', 'ringWidth', 'ringGap', 'ornamentGap', 'centerGlass',
+  'gradients', 'size', 'nestSize', 'preset',
+]);
+const GRADIENT_FIELDS = ['enabled', 'color2', 'pattern', 'angle', 'focusX', 'focusY'];
+
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function buildConfigExport() {
+  const preset = presets.find((item) => item.id === state.preset);
+  return {
+    format: CONFIG_FORMAT,
+    version: CONFIG_VERSION,
+    exportedAt: new Date().toISOString(),
+    presetName: preset ? preset.name : '自定义配色',
+    config: {
+      ...avatarConfig(),
+      size: state.size,
+      // 原样保存：null 表示自动跟随头像尺寸的 2 倍，便于导入后继续联动。
+      nestSize: state.nestSize,
+      preset: state.preset,
+    },
+  };
+}
+
+function exportConfigFile() {
+  try {
+    const payload = buildConfigExport();
+    const preset = presets.find((item) => item.id === state.preset);
+    const presetName = preset ? preset.name : '自定义配色';
+    const totalSize = state.nestWhite ? resolvedNestSize() : state.size;
+    const filename = `环刻_头像配置_${presetName}_${totalSize}px.json`;
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = filename;
+    link.rel = 'noopener';
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 2500);
+    showToast(`已导出配置文件 ${filename}`);
+  } catch (error) {
+    console.error('导出配置失败：', error);
+    showToast('导出配置失败，请重试', 'error');
+  }
+}
+
+function extractImportedConfig(raw) {
+  if (!isPlainObject(raw)) throw new Error('配置文件根节点必须是 JSON 对象');
+  if ('config' in raw) {
+    if (!isPlainObject(raw.config)) throw new Error('配置文件中的 config 字段必须是对象');
+    return raw.config;
+  }
+  return raw;
+}
+
+function validateImportedConfig(cfg) {
+  const unknown = Object.keys(cfg).filter((key) => !CONFIG_KEYS.has(key));
+  if (unknown.length) throw new Error(`包含无法识别的配置项：${unknown.join('、')}`);
+  const meaningful = Object.keys(cfg).filter((key) => key !== 'preset');
+  if (!meaningful.length) throw new Error('配置文件中没有可用的头像参数');
+  if ('preset' in cfg && cfg.preset !== null && typeof cfg.preset !== 'string') {
+    throw new Error('preset 必须是字符串');
+  }
+
+  for (const key of LAYER_KEYS) {
+    if (key in cfg && !normalizeHex(cfg[key])) {
+      throw new Error(`${key} 不是有效的颜色值（示例 #05132E）`);
+    }
+  }
+  for (const key of ['transparent', 'showRing', 'showLine', 'showDot', 'swapOrnaments', 'nestWhite']) {
+    if (key in cfg && typeof cfg[key] !== 'boolean') throw new Error(`${key} 必须是布尔值`);
+  }
+
+  if ('size' in cfg) {
+    if (!Number.isInteger(cfg.size)) throw new Error('size 必须是整数');
+    if (!isValidAvatarSize(cfg.size)) throw new Error(`size 需在 ${limits.sizeMin}–${limits.sizeMax} 之间`);
+  }
+  const finalSize = 'size' in cfg ? cfg.size : defaults.size;
+  const maxNest = limits.nestSizeMax ?? 4096;
+  if ('nestSize' in cfg && cfg.nestSize !== null) {
+    if (!Number.isInteger(cfg.nestSize)) throw new Error('nestSize 必须是整数或 null');
+    if (cfg.nestSize < finalSize) throw new Error(`nestSize 不能小于输出尺寸 size（当前 size=${finalSize}）`);
+    if (cfg.nestSize > maxNest) throw new Error(`nestSize 需在 ${finalSize}–${maxNest} 之间`);
+  }
+
+  if ('dotCount' in cfg) {
+    if (!Number.isInteger(cfg.dotCount)) throw new Error('dotCount 必须是整数');
+    if (cfg.dotCount < limits.dotCountMin || cfg.dotCount > limits.dotCountMax) {
+      throw new Error(`dotCount 需在 ${limits.dotCountMin}–${limits.dotCountMax} 之间`);
+    }
+  }
+
+  const numberRanges = [
+    ['blur', limits.blurMin, limits.blurMax],
+    ['blurStart', limits.blurStartMin, limits.blurStartMax],
+    ['ringWidth', limits.ringWidthMin, limits.ringWidthMax],
+    ['ringGap', limits.ringGapMin, limits.ringGapMax],
+    ['centerGlass', limits.centerGlassMin ?? 0, limits.centerGlassMax ?? 32],
+  ];
+  for (const [key, lower, upper] of numberRanges) {
+    if (!(key in cfg)) continue;
+    const value = cfg[key];
+    if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error(`${key} 必须是数字`);
+    if (value < lower || value > upper) throw new Error(`${key} 需在 ${lower}–${upper} 之间`);
+  }
+  const ringWidth = 'ringWidth' in cfg ? cfg.ringWidth : defaults.ringWidth;
+  const ringGap = 'ringGap' in cfg ? cfg.ringGap : defaults.ringGap;
+  if (ringWidth + ringGap > limits.ringBand + 1e-9) {
+    throw new Error(`ringWidth 与 ringGap 之和不能超过 ${limits.ringBand}`);
+  }
+  if ('ornamentGap' in cfg && cfg.ornamentGap !== null) {
+    const gap = cfg.ornamentGap;
+    if (typeof gap !== 'number' || !Number.isFinite(gap)) throw new Error('ornamentGap 必须是数字或 null');
+    if (gap < limits.ornamentGapMin || gap > limits.ornamentGapMax) {
+      throw new Error(`ornamentGap 需在 ${limits.ornamentGapMin}–${limits.ornamentGapMax} 之间`);
+    }
+  }
+
+  if ('gradients' in cfg) {
+    if (!isPlainObject(cfg.gradients)) throw new Error('gradients 必须是按图层名组织的对象');
+    for (const [layer, entry] of Object.entries(cfg.gradients)) {
+      if (!LAYER_KEYS.includes(layer)) throw new Error(`gradients 包含未知图层：${layer}`);
+      if (!isPlainObject(entry)) throw new Error(`gradients.${layer} 必须是对象`);
+      for (const field of Object.keys(entry)) {
+        if (!GRADIENT_FIELDS.includes(field)) throw new Error(`gradients.${layer} 包含未知配置项：${field}`);
+      }
+      if ('enabled' in entry && typeof entry.enabled !== 'boolean') {
+        throw new Error(`gradients.${layer}.enabled 必须是布尔值`);
+      }
+      if ('color2' in entry && !normalizeHex(entry.color2)) {
+        throw new Error(`gradients.${layer}.color2 不是有效的颜色值`);
+      }
+      if ('pattern' in entry) {
+        const pattern = entry.pattern === 'stripes' ? 'rays' : entry.pattern;
+        if (!GRADIENT_PATTERN_IDS.includes(pattern)) {
+          throw new Error(`gradients.${layer}.pattern 需为 ${GRADIENT_PATTERN_IDS.join(' / ')} 之一`);
+        }
+      }
+      if ('angle' in entry) {
+        if (typeof entry.angle !== 'number' || !Number.isFinite(entry.angle)) {
+          throw new Error(`gradients.${layer}.angle 必须是数字`);
+        }
+        if (entry.angle < limits.gradientAngleMin || entry.angle > limits.gradientAngleMax) {
+          throw new Error(`gradients.${layer}.angle 需在 ${limits.gradientAngleMin}–${limits.gradientAngleMax} 之间`);
+        }
+      }
+      for (const field of ['focusX', 'focusY']) {
+        if (!(field in entry)) continue;
+        const value = entry[field];
+        if (typeof value !== 'number' || !Number.isFinite(value)) {
+          throw new Error(`gradients.${layer}.${field} 必须是数字`);
+        }
+        if (value < limits.gradientFocusMin || value > limits.gradientFocusMax) {
+          throw new Error(`gradients.${layer}.${field} 需在 ${limits.gradientFocusMin}–${limits.gradientFocusMax} 之间`);
+        }
+      }
+    }
+  }
+}
+
+async function handleImportConfigFile(event) {
+  const input = event.target;
+  const file = input.files && input.files[0];
+  input.value = '';
+  if (!file) return;
+
+  try {
+    if (file.size > 512 * 1024) throw new Error('配置文件过大（上限 512 KB）');
+    const text = await file.text();
+    let raw;
+    try {
+      raw = JSON.parse(text);
+    } catch (error) {
+      throw new Error('文件不是合法的 JSON');
+    }
+    const config = extractImportedConfig(raw);
+    validateImportedConfig(config);
+
+    const uiBlur = state.uiBlur;
+    closePicker();
+    const next = sanitizeState(config);
+    next.uiBlur = uiBlur;
+    next.preset = detectPreset(next);
+    state = next;
+    applyState({ pickerSync: 'derive' });
+    resetView();
+
+    const totalSize = state.nestWhite ? resolvedNestSize() : state.size;
+    showToast(`已导入配置：输出 ${totalSize} px${state.nestWhite ? ' · 含嵌套纯白背景' : ''}`);
+  } catch (error) {
+    console.warn('导入配置失败：', error);
+    const message = error && error.message ? error.message : '未知错误';
+    showToast(`导入配置失败：${message}`, 'error');
   }
 }
 
@@ -1977,10 +2270,95 @@ function bindEvents() {
     const button = event.target.closest('.size-option');
     if (!button) return;
     const size = Number(button.dataset.size);
-    if (!EXPORT_SIZES.includes(size) || size === state.size) return;
+    if (!EXPORT_SIZES.includes(size)) return;
     state.size = size;
     applyState({ pickerSync: 'preserve', skipPickerReposition: true });
   });
+
+  el.customSizeInput.addEventListener('input', () => {
+    const text = el.customSizeInput.value.trim();
+    const value = Number(text);
+    const valid = /^\d+$/.test(text) && isValidAvatarSize(value);
+    if (!valid) {
+      const showInvalid = text !== '';
+      el.customSizeRow.classList.toggle('is-invalid', showInvalid);
+      if (showInvalid) el.customSizeInput.setAttribute('aria-invalid', 'true');
+      else el.customSizeInput.removeAttribute('aria-invalid');
+      el.customSizeHint.textContent = showInvalid
+        ? `需为 ${limits.sizeMin}–${limits.sizeMax} 整数`
+        : `${limits.sizeMin}–${limits.sizeMax} 整数`;
+      return;
+    }
+    el.customSizeRow.classList.remove('is-invalid');
+    el.customSizeInput.removeAttribute('aria-invalid');
+    el.customSizeHint.textContent = `${limits.sizeMin}–${limits.sizeMax} 整数`;
+    if (value !== state.size) {
+      state.size = value;
+      applyState({ pickerSync: 'preserve', skipPickerReposition: true, syncSizeInput: false });
+    }
+  });
+
+  el.customSizeInput.addEventListener('blur', () => {
+    el.customSizeRow.classList.remove('is-invalid');
+    el.customSizeInput.removeAttribute('aria-invalid');
+    el.customSizeHint.textContent = `${limits.sizeMin}–${limits.sizeMax} 整数`;
+    el.customSizeInput.value = String(state.size);
+  });
+
+  el.customSizeInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      el.customSizeInput.blur();
+    }
+  });
+
+  el.nestWhiteToggle.addEventListener('click', () => {
+    state.nestWhite = !state.nestWhite;
+    applyState({ pickerSync: 'preserve', skipPickerReposition: true });
+  });
+
+  el.nestSizeInput.addEventListener('input', () => {
+    const text = el.nestSizeInput.value.trim();
+    const value = Number(text);
+    const maxNest = limits.nestSizeMax ?? 4096;
+    const valid = /^\d+$/.test(text) && Number.isInteger(value) && value >= state.size && value <= maxNest;
+    if (!valid) {
+      const showInvalid = text !== '';
+      el.nestSizeRow.classList.toggle('is-invalid', showInvalid);
+      if (showInvalid) el.nestSizeInput.setAttribute('aria-invalid', 'true');
+      else el.nestSizeInput.removeAttribute('aria-invalid');
+      return;
+    }
+    el.nestSizeRow.classList.remove('is-invalid');
+    el.nestSizeInput.removeAttribute('aria-invalid');
+    if (state.nestSize !== value) {
+      state.nestSize = value;
+      applyState({ pickerSync: 'preserve', skipPickerReposition: true, syncNestInput: false });
+    }
+  });
+
+  el.nestSizeInput.addEventListener('blur', () => {
+    el.nestSizeRow.classList.remove('is-invalid');
+    el.nestSizeInput.removeAttribute('aria-invalid');
+    el.nestSizeInput.value = String(resolvedNestSize());
+  });
+
+  el.nestSizeInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      el.nestSizeInput.blur();
+    }
+  });
+
+  el.nestSizeAutoBtn.addEventListener('click', () => {
+    if (!state.nestWhite) return;
+    state.nestSize = null;
+    applyState({ pickerSync: 'preserve', skipPickerReposition: true });
+  });
+
+  el.exportConfigBtn.addEventListener('click', exportConfigFile);
+  el.importConfigBtn.addEventListener('click', () => el.importConfigInput.click());
+  el.importConfigInput.addEventListener('change', handleImportConfigFile);
 
   el.resetBtn.addEventListener('click', resetToDefault);
 
@@ -2004,6 +2382,10 @@ function init() {
   el.avatarBlurRange.max = String(limits.avatarBlurUiMax);
   el.glassBlurRange.max = String(limits.glassBlurMax);
   el.centerGlassRange.max = String(limits.centerGlassMax ?? 32);
+  el.customSizeInput.min = String(limits.sizeMin);
+  el.customSizeInput.max = String(limits.sizeMax);
+  el.customSizeInput.placeholder = `${limits.sizeMin}–${limits.sizeMax}`;
+  el.nestSizeInput.max = String(limits.nestSizeMax ?? 4096);
 
   renderLayerList();
   renderPresetGrid();

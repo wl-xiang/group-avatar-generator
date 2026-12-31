@@ -77,11 +77,12 @@ def create_app(test_config: dict | None = None) -> Flask:
 
         from io import BytesIO
 
+        output_size = config["nestSize"] if config["nestWhite"] else config["size"]
         response = send_file(
             BytesIO(png),
             mimetype="image/png",
             as_attachment=True,
-            download_name=f"huan-ke-avatar-{config['size']}.png",
+            download_name=f"huan-ke-avatar-{output_size}.png",
             max_age=0,
         )
         response.headers["Cache-Control"] = "no-store"

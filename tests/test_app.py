@@ -87,6 +87,21 @@ def test_index_renders_workspace(client):
     assert 'id="transparentToggle"' in html
     assert 'role="switch" aria-checked="true" aria-label="透明画布"' in html
     assert 'id="formatLabel">PNG · RGBA<' in html
+    assert 'id="sizeOptions"' in html
+    assert 'id="customSizeInput"' in html
+    assert 'id="sizeCustomRow"' in html
+    assert 'id="nestCard"' in html
+    assert 'id="nestWhiteToggle"' in html
+    assert 'id="nestSizeInput"' in html
+    assert 'id="nestSizeAutoBtn"' in html
+    assert 'id="nestSizeNote"' in html
+    assert "嵌套纯白背景" in html
+    assert 'id="configCard"' in html
+    assert 'id="exportConfigBtn"' in html
+    assert 'id="importConfigBtn"' in html
+    assert 'id="importConfigInput"' in html
+    assert "导出配置" in html
+    assert "导入配置" in html
     assert 'id="colorExtractBtn"' in html
     assert 'id="colorModal"' in html
     assert 'id="colorFileInput"' in html
@@ -340,7 +355,7 @@ def test_render_transparent_png(client):
     assert arr[256, 256, 3] == 255
 
 
-@pytest.mark.parametrize("size", [128, 256])
+@pytest.mark.parametrize("size", [48, 128, 256])
 def test_render_small_sizes(client, size):
     response = client.post("/api/render", json={"size": size, "transparent": False})
     assert response.status_code == 200
@@ -349,13 +364,60 @@ def test_render_small_sizes(client, size):
     assert f"huan-ke-avatar-{size}.png" in response.headers["Content-Disposition"]
 
 
+def test_render_custom_size(client):
+    for size in (16, 64, 300, 777, 1024):
+        response = client.post("/api/render", json={"size": size})
+        assert response.status_code == 200
+        image = Image.open(io.BytesIO(response.data))
+        assert image.size == (size, size)
+        assert f"huan-ke-avatar-{size}.png" in response.headers["Content-Disposition"]
+
+
+def test_render_nest_white_default_and_custom(client):
+    payload = {"size": 128, "nestWhite": True}
+    response = client.post("/api/render", json=payload)
+    assert response.status_code == 200
+    image = Image.open(io.BytesIO(response.data))
+    assert image.size == (256, 256)  # 默认 2 × 头像尺寸
+    assert "huan-ke-avatar-256.png" in response.headers["Content-Disposition"]
+    arr = np.asarray(image.convert("RGBA"))
+    assert tuple(int(v) for v in arr[0, 0]) == (255, 255, 255, 255)
+    assert arr[..., 3].min() == 255
+    expected = np.asarray(core.render_avatar(payload))
+    assert np.array_equal(arr, expected)
+
+    custom = {"size": 64, "nestWhite": True, "nestSize": 300}
+    custom_response = client.post("/api/render", json=custom)
+    assert custom_response.status_code == 200
+    custom_image = Image.open(io.BytesIO(custom_response.data))
+    assert custom_image.size == (300, 300)
+    assert "huan-ke-avatar-300.png" in custom_response.headers["Content-Disposition"]
+    custom_arr = np.asarray(custom_image.convert("RGBA"))
+    assert tuple(int(v) for v in custom_arr[0, 0]) == (255, 255, 255, 255)
+    assert np.array_equal(custom_arr, np.asarray(core.render_avatar(custom)))
+
+
+def test_render_supports_48_and_rejects_removed_large_options(client):
+    assert client.post("/api/render", json={"size": 48}).status_code == 200
+    for size in (2048, 4096, 8, 1025):
+        response = client.post("/api/render", json={"size": size})
+        assert response.status_code == 400
+        assert "size" in response.get_json()["error"]
+
+
 @pytest.mark.parametrize(
     "body",
     [
         {"base": "#12"},
         {"dot": "red"},
-        {"size": 64},
+        {"size": 8},
+        {"size": 1025},
         {"size": 99999},
+        {"nestWhite": "yes"},
+        {"nestSize": 64},
+        {"nestSize": 4097},
+        {"nestSize": "2048"},
+        {"nestSize": True},
         {"blur": 100},
         {"blurStart": -1},
         {"blurStart": 181},

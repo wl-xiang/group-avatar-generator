@@ -342,7 +342,15 @@ export function drawAvatar(canvas, config, geometry) {
 
   const width = canvas.width;
   const height = canvas.height;
-  const scale = Math.min(width, height) / geometry.SIZE;
+  const nestWhite = config.nestWhite === true;
+  let scale = Math.min(width, height) / geometry.SIZE;
+  if (nestWhite) {
+    // 嵌套纯白背景：整张画布代表 nestSize × nestSize 的白底正方形，
+    // 群头像按 size / nestSize 的比例缩小并居中绘制。
+    const avatarSize = Math.max(1, Number(config.size) || geometry.SIZE);
+    const nestSize = Math.max(avatarSize, Number(config.nestSize) || avatarSize * 2);
+    scale = (Math.min(width, height) * avatarSize) / (nestSize * geometry.SIZE);
+  }
   const cx = width / 2;
   const cy = height / 2;
 
@@ -351,6 +359,7 @@ export function drawAvatar(canvas, config, geometry) {
   const rRingMid = ((ring.inner + ring.outer) / 2) * scale;
   const ringWidth = ring.width * scale;
   const rCenter = geometry.R_GOLD_IN * scale;
+  const avatarSidePx = geometry.SIZE * scale;
 
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -358,10 +367,20 @@ export function drawAvatar(canvas, config, geometry) {
   ctx.filter = 'none';
   ctx.clearRect(0, 0, width, height);
 
+  if (nestWhite) {
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, width, height);
+  }
+
   const fillBackground = () => {
     if (config.transparent) return;
     ctx.fillStyle = getLayerPaint(ctx, 'background', config, geometry, cx, cy, scale);
-    ctx.fillRect(0, 0, width, height);
+    if (nestWhite) {
+      // 头像自身的背景只铺满居中的群头像正方形，白底在四周保持纯白。
+      ctx.fillRect(cx - avatarSidePx / 2, cy - avatarSidePx / 2, avatarSidePx, avatarSidePx);
+    } else {
+      ctx.fillRect(0, 0, width, height);
+    }
   };
 
   const drawLayers = (target, ox, oy) => {

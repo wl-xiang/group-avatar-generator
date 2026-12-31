@@ -208,10 +208,106 @@ def test_blur_scales_with_output_size():
     assert core.render_avatar({"size": 512, "blur": 10}).size == (512, 512)
 
 
-@pytest.mark.parametrize("size", [128, 256, 512, 1024, 2048, 4096])
+@pytest.mark.parametrize("size", [48, 128, 256, 512, 1024])
 def test_ui_size_options_render_at_requested_dimensions(size):
     image = core.render_avatar({"size": size})
     assert image.size == (size, size)
+
+
+@pytest.mark.parametrize("size", [16, 48, 100, 300, 777, 1024])
+def test_custom_sizes_render_at_requested_dimensions(size):
+    image = core.render_avatar({"size": size})
+    assert image.size == (size, size)
+    arr = np.asarray(image)
+    assert arr[size // 2, size // 2, 3] == 255
+
+
+def test_48_size_keeps_circle_structure_and_antialiases():
+    config = {
+        "background": "#112233",
+        "base": "#102030",
+        "ring": "#AA00BB",
+        "line": "#00CC88",
+        "center": "#FFEEDD",
+        "transparent": False,
+        "size": 48,
+    }
+    arr = render_array(config)
+    assert arr.shape == (48, 48, 4)
+    # 圆外仍是画布背景，圆心仍是中心圆底色。
+    assert tuple(int(v) for v in arr[0, 0, :3]) == core.hex_to_rgb("#112233")
+    assert tuple(int(v) for v in arr[24, 24, :3]) == core.hex_to_rgb("#FFEEDD")
+    # 细衬线（0.1875px）在 48px 下仍参与解析抗锯齿，而不是被丢弃。
+    without_line = render_array({**config, "line": config["base"]})
+    assert not np.array_equal(arr, without_line)
+
+
+def test_size_options_exclude_large_and_include_48():
+    assert 48 in core.SIZE_OPTIONS
+    assert 2048 not in core.SIZE_OPTIONS
+    assert 4096 not in core.SIZE_OPTIONS
+    assert core.SIZE_OPTIONS == tuple(sorted(core.SIZE_OPTIONS))
+    assert core.SIZE_MIN <= 48
+    assert core.SIZE_MAX == 1024
+
+
+@pytest.mark.parametrize("size,nest_size", [(48, 96), (128, 256), (512, 1024), (256, 300)])
+def test_nest_white_defaults_to_double_and_centers_avatar(size, nest_size):
+    # 默认白底边长 = 2 × 头像尺寸；自定义白底尺寸则按指定值输出。
+    payload = {"size": size, "nestWhite": True}
+    if nest_size != size * 2:
+        payload["nestSize"] = nest_size
+    cfg = core.normalize_config(payload)
+    assert cfg["nestSize"] == nest_size
+
+    image = core.render_avatar(payload)
+    assert image.size == (nest_size, nest_size)
+    arr = np.asarray(image)
+    assert image.mode == "RGBA"
+    assert arr[..., 3].min() == 255          # 白底不透明
+    assert tuple(int(v) for v in arr[0, 0]) == (255, 255, 255, 255)
+    assert tuple(int(v) for v in arr[-1, -1]) == (255, 255, 255, 255)
+
+    # 头像居中：不透明像素与原头像逐像素一致，圆外透明像素透出纯白底。
+    avatar = np.asarray(core.render_avatar({"size": size, "nestWhite": False}))
+    left = (nest_size - size) // 2
+    top = (nest_size - size) // 2
+    region = arr[top:top + size, left:left + size]
+    opaque = avatar[..., 3] == 255
+    transparent = avatar[..., 3] == 0
+    assert opaque.any() and transparent.any()
+    assert np.array_equal(region[opaque][:, :3], avatar[opaque][:, :3])
+    assert np.all(region[transparent][:, :3] == 255)
+
+
+def test_nest_white_with_solid_avatar_background_and_alpha_corners():
+    payload = {
+        "size": 128,
+        "nestWhite": True,
+        "nestSize": 256,
+        "transparent": False,
+        "background": "#112233",
+        "base": "#102030",
+        "center": "#FFEEDD",
+    }
+    arr = render_array(payload)
+    assert tuple(int(v) for v in arr[0, 0]) == (255, 255, 255, 255)
+    # 头像自身的正方形背景位于中心 [64, 192)，其角落是背景色而不是白色。
+    assert tuple(int(v) for v in arr[65, 65, :3]) == core.hex_to_rgb("#112233")
+    # 正方形外紧邻的一圈保持纯白。
+    assert tuple(int(v) for v in arr[63, 63, :3]) == (255, 255, 255)
+    assert tuple(int(v) for v in arr[192, 64, :3]) == (255, 255, 255)
+    assert tuple(int(v) for v in arr[128, 128, :3]) == core.hex_to_rgb("#FFEEDD")
+
+
+def test_nest_white_disabled_keeps_avatar_size_unchanged():
+    default = core.normalize_config({"size": 256})
+    assert default["nestWhite"] is False
+    assert core.render_avatar({"size": 256}).size == (256, 256)
+    # 关闭时 nestSize 只是校验与保存，不影响输出尺寸。
+    image = core.render_avatar({"size": 256, "nestWhite": False, "nestSize": 777})
+    assert image.size == (256, 256)
+    assert np.array_equal(np.asarray(image), np.asarray(core.render_avatar({"size": 256})))
 
 
 def test_smallest_size_keeps_layers_and_antialiases_hairline():
@@ -525,6 +621,8 @@ def test_preset_helper_and_default_config():
     assert cfg["ornamentGap"] is None
     assert cfg["blur"] == 0
     assert cfg["blurStart"] == 0.0
+    assert cfg["nestWhite"] is False
+    assert cfg["nestSize"] is None
     with pytest.raises(core.ConfigError):
         core.preset_to_config("does-not-exist")
 
@@ -586,7 +684,16 @@ def test_preset_helper_and_default_config():
         ({"gradients": {"base": {"focusX": -0.1}}}, "gradients.base.focusX"),
         ({"gradients": {"base": {"focusY": 1.01}}}, "gradients.base.focusY"),
         ({"gradients": {"base": {"focusX": "0.5"}}}, "gradients.base.focusX"),
-        ({"size": 64}, "size"),
+        ({"nestWhite": "yes"}, "nestWhite"),
+        ({"nestWhite": 1}, "nestWhite"),
+        ({"nestSize": 512}, "nestSize"),
+        ({"nestSize": 4097}, "nestSize"),
+        ({"nestSize": 1024.5}, "nestSize"),
+        ({"nestSize": "2048"}, "nestSize"),
+        ({"nestSize": True}, "nestSize"),
+        ({"size": 16, "nestSize": 8}, "nestSize"),
+        ({"size": 8}, "size"),
+        ({"size": 1025}, "size"),
         ({"size": 5000}, "size"),
         ({"size": 1024.5}, "size"),
         ({"size": True}, "size"),
@@ -614,6 +721,8 @@ def test_partial_config_is_filled_with_defaults():
     assert cfg["ringWidth"] == 22.0
     assert cfg["ringGap"] == 16.0
     assert cfg["size"] == 1024
+    assert cfg["nestWhite"] is False
+    assert cfg["nestSize"] == 2048
     assert cfg["blur"] == 0.0
     assert cfg["blurStart"] == 0.0
     assert cfg["centerGlass"] == 0.0
@@ -656,6 +765,8 @@ def test_client_config_exposes_presets_and_geometry():
     assert data["default"]["ringWidth"] == 22.0
     assert data["default"]["ringGap"] == 16.0
     assert data["default"]["ornamentGap"] is None
+    assert data["default"]["nestWhite"] is False
+    assert data["default"]["nestSize"] is None
     assert data["default"]["showLine"] is True
     assert data["default"]["showDot"] is False
     assert data["default"]["swapOrnaments"] is False
@@ -704,7 +815,10 @@ def test_client_config_exposes_presets_and_geometry():
     assert data["limits"]["ornamentGapMin"] == 0
     assert data["limits"]["ornamentGapMax"] == 39.5
     assert data["limits"]["ornamentGapDefault"] == 2
-    assert data["limits"]["sizeOptions"] == [128, 256, 512, 1024, 2048, 4096]
+    assert data["limits"]["sizeOptions"] == [48, 128, 256, 512, 1024]
+    assert data["limits"]["nestSizeMax"] == core.NEST_SIZE_MAX
+    assert data["limits"]["nestSizeFactor"] == 2
+    assert data["limits"]["nestSizeMin"] == core.SIZE_MIN
     assert data["limits"]["dotCountMin"] == 24
     assert data["limits"]["dotCountMax"] == 180
     assert data["limits"]["blurStartMin"] == 0
@@ -716,7 +830,8 @@ def test_client_config_exposes_presets_and_geometry():
     assert data["limits"]["rayCount"] == core.RAY_COUNT
     assert data["limits"]["centerGlassMin"] == core.CENTER_GLASS_MIN
     assert data["limits"]["centerGlassMax"] == core.CENTER_GLASS_MAX
-    assert data["limits"]["sizeMin"] == 128
+    assert data["limits"]["sizeMin"] == 16
+    assert data["limits"]["sizeMax"] == 1024
     # 返回的是副本，外部修改不会污染模块内部表
     data["presets"][0]["colors"]["base"] = "#000000"
     data["default"]["gradients"]["base"]["enabled"] = True
@@ -1074,17 +1189,16 @@ def test_gradient_works_with_hairline_dots_blur_and_other_sizes():
     assert small.size == (128, 128)
 
 
-def test_gradient_render_at_4096_keeps_peak_memory_bounded():
-    # 4096 走 float32 路径；单个径向渐变也应能正常完成并产生平滑变化。
+def test_max_size_gradient_render_completes_with_smooth_variation():
     image = core.render_avatar({
-        "size": 4096,
+        "size": 1024,
         "transparent": True,
         "gradients": {
             "base": {"enabled": True, "color2": "#1E4AA8", "pattern": "radial", "focusX": 0.3, "focusY": 0.3},
         },
     })
-    assert image.size == (4096, 4096)
+    assert image.size == (1024, 1024)
     arr = np.asarray(image)
-    top = arr[168, 2048, :3]
-    right = arr[2048, 3940, :3]
+    top = arr[42, 512, :3]
+    right = arr[512, 985, :3]
     assert not np.array_equal(top, right)

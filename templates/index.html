@@ -386,6 +386,36 @@
             </div>
             <div class="size-options" id="sizeOptions" role="group" aria-label="导出尺寸"></div>
 
+            <div class="size-custom" id="sizeCustomRow">
+              <label class="size-custom__label" for="customSizeInput">自定义</label>
+              <div class="size-custom__field">
+                <input class="size-custom__input" id="customSizeInput" type="number" min="16" max="1024" step="1" inputmode="numeric" placeholder="16–1024" autocomplete="off" aria-label="自定义输出尺寸" aria-describedby="customSizeHint">
+                <span class="size-custom__unit" aria-hidden="true">px</span>
+              </div>
+              <span class="size-custom__hint" id="customSizeHint">16–1024 整数</span>
+            </div>
+
+            <div class="nest-card" id="nestCard">
+              <div class="nest-card__top">
+                <div class="nest-card__title">
+                  <strong>嵌套纯白背景</strong>
+                  <span>纯白正方形打底，群头像居中放置</span>
+                </div>
+                <button class="switch switch--sm" id="nestWhiteToggle" type="button" role="switch" aria-checked="false" aria-label="嵌套纯白背景">
+                  <span class="switch__thumb"></span>
+                </button>
+              </div>
+              <div class="nest-size-row" id="nestSizeRow">
+                <label for="nestSizeInput">白底尺寸</label>
+                <div class="size-custom__field">
+                  <input class="size-custom__input" id="nestSizeInput" type="number" min="48" max="4096" step="1" inputmode="numeric" placeholder="2048" autocomplete="off" aria-label="纯白背景尺寸">
+                  <span class="size-custom__unit" aria-hidden="true">px</span>
+                </div>
+                <button class="mini-btn nest-size-auto" id="nestSizeAutoBtn" type="button" title="恢复为头像尺寸的两倍（自动跟随）" aria-pressed="true">2×</button>
+              </div>
+              <p class="ornament-card__note" id="nestSizeNote">开启后默认取头像尺寸的 2 倍，白底 1:1，头像居中。</p>
+            </div>
+
             <div class="export-meta">
               <div>
                 <span>文件格式</span>
@@ -402,6 +432,25 @@
               <span class="btn__label js-export-label">导出 PNG</span>
             </button>
             <p class="export-note">服务端依据配置逐像素重新渲染，不是画布截图。</p>
+          </div>
+
+          <div class="config-card" id="configCard">
+            <div class="export-card__row">
+              <span class="field-label">配置参数</span>
+              <span class="field-note">JSON · 导入即复刻</span>
+            </div>
+            <div class="config-actions">
+              <button class="btn btn--soft btn--sm" id="exportConfigBtn" type="button" title="把当前全部参数导出为 JSON 配置文件">
+                <svg class="btn__icon" aria-hidden="true"><use href="#icon-download"></use></svg>
+                <span>导出配置</span>
+              </button>
+              <button class="btn btn--soft btn--sm" id="importConfigBtn" type="button" title="导入之前导出的 JSON 配置文件，复刻一模一样的头像">
+                <svg class="btn__icon" aria-hidden="true"><use href="#icon-upload"></use></svg>
+                <span>导入配置</span>
+              </button>
+              <input id="importConfigInput" type="file" accept="application/json,.json" hidden>
+            </div>
+            <p class="export-note">包含配色、渐变、粗环与装饰、柔焦、输出尺寸和纯白背景等全部参数。</p>
           </div>
         </section>
 
