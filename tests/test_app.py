@@ -118,6 +118,24 @@ def test_index_renders_workspace(client):
     assert 'id="colorHistoryList"' in html
     assert 'id="colorHistoryClear"' in html
     assert "app-config" in html
+    assert 'id="nestImageBtn"' in html
+    assert "生成嵌套图片" in html
+    assert 'id="nestModal"' in html
+    assert 'id="nestModalDialog"' in html
+    assert 'id="nestFileInput"' in html
+    assert 'id="nestStageEmpty"' in html
+    assert 'id="nestPreviewCanvas"' in html
+    assert 'id="nestRatioBadge"' in html
+    assert 'id="nestSummary"' in html
+    assert 'id="nestSizeOptions"' in html
+    assert 'id="nestSizeCustomInput"' in html
+    assert 'id="nestBgToggle"' in html
+    assert 'id="nestBgSizeInput"' in html
+    assert 'id="nestBgAutoBtn"' in html
+    assert 'id="nestBgNote"' in html
+    assert 'id="nestOutputSize"' in html
+    assert 'id="nestExportBtn"' in html
+    assert 'id="nest-config"' in html
     assert "static/js/app.js" in html
 
 
@@ -486,6 +504,105 @@ def test_unknown_api_route_returns_json_404(client):
     assert "error" in response.get_json()
 
 
+def _png_upload(image: Image.Image, filename: str = "avatar.png"):
+    buf = io.BytesIO()
+    image.save(buf, format="PNG")
+    buf.seek(0)
+    return buf, filename
+
+
+def test_nest_image_endpoint_crops_resizes_and_nests_white(client):
+    source = Image.new("RGBA", (120, 80), (0, 200, 100, 255))
+    buf, name = _png_upload(source)
+    response = client.post(
+        "/api/nest-image",
+        data={
+            "image": (buf, name),
+            "size": "64",
+            "nestWhite": "true",
+            "nestSize": "auto",
+        },
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 200
+    assert response.mimetype == "image/png"
+    assert response.headers["X-Nest-Output-Size"] == "128"
+    assert response.headers["X-Nest-Avatar-Size"] == "64"
+    assert response.headers["X-Nest-Cropped"] == "1"
+    image = Image.open(io.BytesIO(response.data)).convert("RGBA")
+    assert image.size == (128, 128)
+    arr = np.asarray(image)
+    assert tuple(arr[0, 0]) == (255, 255, 255, 255)
+    assert tuple(arr[32, 32]) == (0, 200, 100, 255)
+    assert tuple(arr[95, 95]) == (0, 200, 100, 255)
+    assert tuple(arr[96, 96]) == (255, 255, 255, 255)
+    assert np.all(arr[..., 3] == 255)
+
+
+def test_nest_image_endpoint_without_white_keeps_avatar_size(client):
+    source = Image.new("RGBA", (64, 64), (10, 20, 30, 255))
+    buf, name = _png_upload(source, "square.png")
+    response = client.post(
+        "/api/nest-image",
+        data={"image": (buf, name), "size": "48", "nestWhite": "false"},
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 200
+    assert response.headers["X-Nest-Cropped"] == "0"
+    image = Image.open(io.BytesIO(response.data))
+    assert image.size == (48, 48)
+
+
+def test_nest_image_endpoint_supports_custom_white_size(client):
+    source = Image.new("RGBA", (40, 40), (200, 30, 30, 255))
+    buf, name = _png_upload(source)
+    response = client.post(
+        "/api/nest-image",
+        data={
+            "image": (buf, name),
+            "size": "40",
+            "nestWhite": "true",
+            "nestSize": "120",
+        },
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 200
+    image = Image.open(io.BytesIO(response.data))
+    assert image.size == (120, 120)
+
+
+def test_nest_image_endpoint_rejects_missing_image_and_bad_params(client):
+    response = client.post("/api/nest-image", data={}, content_type="multipart/form-data")
+    assert response.status_code == 400
+    assert "image" in response.get_json()["error"]
+
+    good = io.BytesIO()
+    Image.new("RGB", (20, 20), (1, 2, 3)).save(good, format="PNG")
+    good.seek(0)
+    response = client.post(
+        "/api/nest-image",
+        data={"image": (good, "a.png"), "size": "99999"},
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 400
+    assert "size" in response.get_json()["error"]
+
+    bad = io.BytesIO(b"not an image")
+    response = client.post(
+        "/api/nest-image",
+        data={"image": (bad, "broken.png")},
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 400
+    assert response.get_json()["error"]
+
+
+def test_nest_image_only_accepts_post(client):
+    response = client.get("/api/nest-image")
+    assert response.status_code == 405
+    assert "error" in response.get_json()
+
+
 def test_render_only_accepts_post(client):
     response = client.get("/api/render")
     assert response.status_code == 405
@@ -541,6 +658,7 @@ def test_offline_no_external_cdn_or_online_assets(client):
         "static/js/color.js",
         "static/js/color-history-menu.js",
         "static/js/eyedropper.js",
+        "static/js/nest-image.js",
         "static/js/image-color-history.js",
         "static/favicon.svg",
     ):

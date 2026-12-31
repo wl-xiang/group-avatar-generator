@@ -13,6 +13,7 @@ import {
 } from './color.js';
 import { drawAvatar } from './avatar.js';
 import { initImageEyedropper } from './eyedropper.js';
+import { initNestedImageTool } from './nest-image.js';
 import { initColorHistoryMenu } from './color-history-menu.js';
 
 /* --------------------------------------------------------------------------
@@ -140,6 +141,7 @@ const el = {
   copyHexBtn: $('copyHexBtn'),
   quickSwatches: $('quickSwatches'),
   colorModal: $('colorModal'),
+  nestModal: $('nestModal'),
   colorHistoryMenu: $('colorHistoryMenu'),
   toastRegion: $('toastRegion'),
 };
@@ -2369,6 +2371,7 @@ function bindEvents() {
   document.addEventListener('keydown', (event) => {
     if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
       if (el.colorModal && !el.colorModal.hidden) return;
+      if (el.nestModal && !el.nestModal.hidden) return;
       event.preventDefault();
       exportPng();
     }
@@ -2399,6 +2402,10 @@ function init() {
     copyText,
     showToast,
     historyMenu,
+    onOpen: () => closePicker(),
+  });
+  initNestedImageTool({
+    showToast,
     onOpen: () => closePicker(),
   });
 

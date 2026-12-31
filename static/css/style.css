@@ -4427,3 +4427,228 @@ body.color-modal-open {
     transition-duration: 0.001ms !important;
   }
 }
+/* --------------------------------------------------------------------------
+   生成嵌套图片弹窗
+   -------------------------------------------------------------------------- */
+.nest-modal__dialog {
+  width: min(1000px, 100%);
+}
+
+.nest-modal__body {
+  grid-template-columns: minmax(0, 1fr) 286px;
+}
+
+.nest-stage {
+  height: min(44vh, 400px);
+  min-height: 260px;
+}
+
+.nest-stage__canvas {
+  background: transparent;
+}
+
+.nest-source-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 38px;
+  padding: 6px 11px;
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.nest-source-bar__file {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nest-ratio-badge {
+  flex-shrink: 0;
+  padding: 3px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.nest-ratio-badge.is-square {
+  border-color: rgba(120, 220, 150, 0.32);
+  background: rgba(100, 220, 140, 0.11);
+  color: #9be3b4;
+}
+
+.nest-ratio-badge.is-crop {
+  border-color: rgba(120, 170, 255, 0.34);
+  background: rgba(100, 150, 255, 0.13);
+  color: #a8cdff;
+}
+
+.nest-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 4px;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.nest-summary__placeholder {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-3);
+}
+
+.nest-step {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 4px 7px;
+  border: 1px solid rgba(255, 255, 255, 0.065);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.045);
+}
+
+.nest-step small {
+  font-size: 9.5px;
+  letter-spacing: 0.02em;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.nest-step strong {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.nest-step + .nest-step {
+  position: relative;
+  margin-left: 10px;
+}
+
+.nest-step + .nest-step::before {
+  content: "→";
+  position: absolute;
+  left: -13px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 11px;
+  line-height: 1;
+  color: var(--text-3);
+}
+
+.nest-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+  padding: 12px;
+  overflow-y: auto;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.nest-panel__section .export-card__row {
+  margin-bottom: 8px;
+}
+
+.nest-panel .nest-card {
+  margin-top: 0;
+  padding-top: 11px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.085);
+}
+
+.nest-panel .nest-card.is-off .nest-size-row {
+  opacity: 0.42;
+}
+
+.nest-panel__meta {
+  margin: 0;
+  padding-top: 11px;
+}
+
+.nest-panel .btn--large {
+  height: 44px;
+  border-radius: 13px;
+  flex-shrink: 0;
+}
+
+.nest-panel .export-note {
+  margin-top: 0;
+}
+
+@media (max-width: 860px) {
+  .nest-modal__dialog {
+    width: 100%;
+  }
+
+  .nest-stage {
+    height: clamp(180px, 34vh, 300px);
+    min-height: 180px;
+  }
+
+  .nest-modal__body .color-modal__main {
+    flex-shrink: 0;
+  }
+
+  .nest-panel {
+    flex-shrink: 0;
+    padding: 10px;
+    overflow: visible;
+  }
+
+  .nest-source-bar,
+  .nest-summary {
+    border-radius: 10px;
+  }
+}
+
+@media (max-width: 600px) {
+  .topbar__actions .btn--ghost span {
+    display: none;
+  }
+
+  .topbar__actions .btn--ghost {
+    padding: 0 10px;
+  }
+}
+
+@media (max-width: 420px) {
+  .nest-source-bar {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+}
+
+@media (max-width: 1460px) {
+  .topbar__sub,
+  .topbar__title i {
+    display: none;
+  }
+}
+
+@media (max-width: 1320px) {
+  .topbar__title {
+    display: none;
+  }
+}

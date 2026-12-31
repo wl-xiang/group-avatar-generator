@@ -69,6 +69,11 @@
       <path d="M3.6 3.9v4.6h4.6"/>
       <path d="M12 7.6V12l3.1 1.8"/>
     </symbol>
+    <symbol id="icon-nested" viewBox="0 0 24 24">
+      <rect x="3.5" y="3.5" width="17" height="17" rx="4"/>
+      <rect x="8" y="8" width="8" height="8" rx="2.2"/>
+      <path d="M8 5.8h3.2M15.8 8v3.2"/>
+    </symbol>
   </svg>
 
   <!-- 动态环境光：颜色跟随当前图层配色 -->
@@ -102,6 +107,10 @@
       <button class="btn btn--ghost" id="colorExtractBtn" type="button" title="上传图片，从图片中吸取颜色编码" aria-haspopup="dialog" aria-controls="colorModal">
         <svg class="btn__icon" aria-hidden="true"><use href="#icon-pipette"></use></svg>
         <span>图片取色</span>
+      </button>
+      <button class="btn btn--ghost" id="nestImageBtn" type="button" title="上传自定义头像，居中裁切、缩放并嵌套纯白背景" aria-haspopup="dialog" aria-controls="nestModal" aria-label="生成嵌套图片">
+        <svg class="btn__icon" aria-hidden="true"><use href="#icon-nested"></use></svg>
+        <span>生成嵌套图片</span>
       </button>
       <button class="btn btn--ghost" id="resetBtn" type="button" title="恢复默认预设与效果">
         <svg class="btn__icon" aria-hidden="true"><use href="#icon-reset"></use></svg>
@@ -700,6 +709,119 @@
     </section>
   </div>
 
+  <!-- 生成嵌套图片弹窗：上传自定义头像 → 居中裁切 → 缩放 → 可选纯白底嵌套 → 导出 PNG -->
+  <div class="color-modal nest-modal" id="nestModal" hidden>
+    <div class="color-modal__backdrop" id="nestModalBackdrop" aria-hidden="true"></div>
+    <section class="color-modal__dialog nest-modal__dialog" id="nestModalDialog" role="dialog" aria-modal="true" aria-labelledby="nestModalTitle" tabindex="-1">
+      <header class="color-modal__head">
+        <div class="color-modal__heading">
+          <p class="eyebrow">NESTED EXPORT</p>
+          <h2 id="nestModalTitle">生成嵌套图片</h2>
+          <p class="color-modal__sub">上传自定义 P 好的头像：自动检测比例，1:1 原样保留，非 1:1 居中裁切为正方形；再按头像尺寸缩放，可嵌套默认两倍尺寸的纯白背景并导出 PNG。</p>
+        </div>
+        <button class="icon-btn" id="nestModalClose" type="button" aria-label="关闭生成嵌套图片">
+          <svg aria-hidden="true"><use href="#icon-close"></use></svg>
+        </button>
+      </header>
+
+      <div class="color-modal__body nest-modal__body">
+        <div class="color-modal__main">
+          <div class="color-stage nest-stage" id="nestStage" data-empty="true" role="region" aria-label="嵌套图片预览区">
+            <input id="nestFileInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" hidden>
+            <div class="color-stage__empty" id="nestStageEmpty" role="button" tabindex="0" aria-label="点击或拖拽上传自定义头像">
+              <span class="color-stage__empty-icon" aria-hidden="true">
+                <svg><use href="#icon-image"></use></svg>
+              </span>
+              <strong>点击或拖拽上传自定义头像</strong>
+              <span class="color-stage__empty-hint">支持 PNG / JPG / WebP / GIF / BMP，也可直接粘贴剪贴板图片，单张不超过 25 MB</span>
+              <span class="btn btn--soft btn--sm color-stage__choose" aria-hidden="true">
+                <svg aria-hidden="true"><use href="#icon-upload"></use></svg>
+                <span>选择图片</span>
+              </span>
+            </div>
+            <canvas class="color-stage__image nest-stage__canvas" id="nestPreviewCanvas" width="512" height="512" role="img" aria-label="嵌套图片输出预览" hidden></canvas>
+            <div class="color-stage__drop" aria-hidden="true"><span>松开鼠标，载入头像</span></div>
+          </div>
+
+          <div class="nest-source-bar" id="nestSourceBar" hidden>
+            <span class="nest-source-bar__file" id="nestSourceName">尚未上传头像</span>
+            <span class="nest-ratio-badge" id="nestRatioBadge">等待图片</span>
+          </div>
+
+          <div class="color-toolbar">
+            <div class="color-toolbar__actions">
+              <button class="btn btn--ghost btn--sm" id="nestReplaceBtn" type="button" disabled>
+                <svg class="btn__icon" aria-hidden="true"><use href="#icon-upload"></use></svg>
+                <span>更换头像</span>
+              </button>
+            </div>
+            <p class="color-toolbar__hint" id="nestHint" role="status" aria-live="polite">先上传一张自定义头像，再调整右侧参数并导出。</p>
+          </div>
+
+          <div class="nest-summary" id="nestSummary" data-empty="true" aria-live="polite">
+            <span class="nest-summary__placeholder">上传图片后，这里会显示比例检测、裁切与最终输出尺寸。</span>
+          </div>
+        </div>
+
+        <aside class="nest-panel" aria-label="嵌套参数与导出">
+          <div class="nest-panel__section">
+            <div class="export-card__row">
+              <span class="field-label">头像 resize 尺寸</span>
+              <span class="field-note" id="nestAvatarNote">512 × 512</span>
+            </div>
+            <div class="size-options" id="nestSizeOptions" role="group" aria-label="头像缩放尺寸"></div>
+            <div class="size-custom" id="nestSizeCustomRow">
+              <label class="size-custom__label" for="nestSizeCustomInput">自定义</label>
+              <div class="size-custom__field">
+                <input class="size-custom__input" id="nestSizeCustomInput" type="number" min="16" max="1024" step="1" inputmode="numeric" placeholder="16–1024" autocomplete="off" aria-label="自定义头像缩放尺寸" aria-describedby="nestSizeCustomHint">
+                <span class="size-custom__unit" aria-hidden="true">px</span>
+              </div>
+              <span class="size-custom__hint" id="nestSizeCustomHint">16–1024 整数</span>
+            </div>
+          </div>
+
+          <div class="nest-card" id="nestBgCard">
+            <div class="nest-card__top">
+              <div class="nest-card__title">
+                <strong>嵌套纯白背景</strong>
+                <span>纯白正方形打底，头像居中放置</span>
+              </div>
+              <button class="switch switch--sm" id="nestBgToggle" type="button" role="switch" aria-checked="true" aria-label="嵌套纯白背景">
+                <span class="switch__thumb"></span>
+              </button>
+            </div>
+            <div class="nest-size-row" id="nestBgSizeRow">
+              <label for="nestBgSizeInput">白底尺寸</label>
+              <div class="size-custom__field">
+                <input class="size-custom__input" id="nestBgSizeInput" type="number" min="32" max="4096" step="1" inputmode="numeric" placeholder="1024" autocomplete="off" aria-label="纯白背景尺寸">
+                <span class="size-custom__unit" aria-hidden="true">px</span>
+              </div>
+              <button class="mini-btn nest-size-auto" id="nestBgAutoBtn" type="button" title="恢复为头像尺寸的两倍（自动跟随）" aria-pressed="true">2×</button>
+            </div>
+            <p class="ornament-card__note" id="nestBgNote">默认取头像尺寸的 2 倍，纯白底 1:1，头像居中。</p>
+          </div>
+
+          <div class="export-meta nest-panel__meta">
+            <div>
+              <span>最终输出</span>
+              <strong id="nestOutputSize">1024 × 1024</strong>
+            </div>
+            <div>
+              <span>文件格式</span>
+              <strong>PNG</strong>
+            </div>
+          </div>
+
+          <button class="btn btn--primary btn--large btn--full" id="nestExportBtn" type="button" disabled>
+            <svg class="btn__icon" aria-hidden="true"><use href="#icon-download"></use></svg>
+            <span class="btn__label" id="nestExportLabel">导出 PNG</span>
+          </button>
+          <p class="export-note">服务端高清重采样；白底开启时输出为不透明纯白底 PNG。</p>
+        </aside>
+      </div>
+    </section>
+  </div>
+
   <!-- 从图片取色历史中选择：所有取色入口共用的 Dropdown Menu -->
   <div class="history-menu" id="colorHistoryMenu" role="menu" aria-label="从图片取色历史中选择" tabindex="-1" hidden>
     <div class="history-menu__head">
@@ -720,6 +842,7 @@
   </noscript>
 
   <script id="app-config" type="application/json">{{ client_config | tojson }}</script>
+  <script id="nest-config" type="application/json">{{ nest_config | tojson }}</script>
   <script type="module" src="{{ url_for('static', filename='js/app.js') }}"></script>
 </body>
 </html>
